@@ -6,3 +6,6 @@ spiffs.bin
 
 # ---- Office lock files ----
 ~$*
+
+# ---- Obsidian ----
+.obsidian/

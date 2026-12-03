@@ -56,8 +56,16 @@
 #define THR_MIN_US       1000
 #define THR_MAX_US       2000
 #define ADC_SAMPLES      4        /* 每次讀值平均次數 */
-/* PITCH 搖桿與實機方向相反: 推桿向前 (ADC 往低) 應為正, 故對應後取負號 */
+/* 送給飛控的設定點方向 (與 README「搖桿方向對應」一致):
+ *   Pitch 上推 +200 / 下推 -200
+ *   Roll  右推 +200 / 左推 -200
+ *   Yaw   左推 +200 / 右推 -200
+ * 實機某軸方向相反時, 把該軸的 STICK_REVERSE_* 改 1; 手勢與 OLED
+ * 顯示使用反轉後的邏輯值, 所以只要方向對了, 手勢也會跟著正確。
+ * PITCH 預設反向: 推桿向前時 ADC 往低, 取負號後才會是 +200。 */
 #define STICK_REVERSE_PITCH 1
+#define STICK_REVERSE_ROLL  0
+#define STICK_REVERSE_YAW   0
 
 /* ---------- 遙控命令傳送 ---------- */
 #define LINK_SEND_MS     50       /* 20Hz 連續傳送硬體搖桿命令 */

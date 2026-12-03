@@ -239,6 +239,14 @@ static inline void inputRead() {
   /* 推桿向前應為正 (deg/s) */
   gHw.pitch = -gHw.pitch;
 #endif
+#if STICK_REVERSE_ROLL
+  /* 右推應為正 */
+  gHw.roll = -gHw.roll;
+#endif
+#if STICK_REVERSE_YAW
+  /* 左推應為正 */
+  gHw.yaw = -gHw.yaw;
+#endif
 
   gHw.sw1 = (digitalRead(PIN_SW1) == LOW);
   gHw.sw2 = (digitalRead(PIN_SW2) == LOW);

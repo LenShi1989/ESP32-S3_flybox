@@ -157,7 +157,8 @@ static void controlStep(float dt) {
 
   float rOut = 0.0f, pOut = 0.0f, yOut = 0.0f;
   if (armed && !pidBypass && ctrlMode == CTRL_MODE_MANUAL) {
-    /* 手動控制: 不跑 PID / 卡爾曼, 搖桿量直接進混控 (無自動平衡) */
+    /* 手動控制: 不跑 PID / 卡爾曼, 搖桿量直接進混控 (無自動平衡)。
+     * 設定點與混控同號: pitch+ = 機頭下壓, yaw+ = 機頭左轉。 */
     rOut = constrain(setRoll  * MANUAL_MIX_SCALE, -MANUAL_MIX_LIMIT, MANUAL_MIX_LIMIT);
     pOut = constrain(setPitch * MANUAL_MIX_SCALE, -MANUAL_MIX_LIMIT, MANUAL_MIX_LIMIT);
     yOut = constrain(setYaw   * MANUAL_MIX_SCALE, -MANUAL_MIX_LIMIT, MANUAL_MIX_LIMIT);
@@ -167,12 +168,20 @@ static void controlStep(float dt) {
   } else if (armed && !pidBypass) {
     /* 自動配平: 僅在 roll/pitch 搖桿置中時累積積分, 依陀螺殘餘轉速
      * 緩慢學習配平量; 搖桿離開中央即凍結 (保留配平值)。
-     * yaw 積分維持常開。 */
+     * yaw 積分維持常開。
+     *
+     * 座標慣例: 混控 (mixer.h) 與搖桿設定點的正向是
+     *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉;
+     * IMU 陀螺的正向則是
+     *   roll+ = 右傾, pitch+ = 機頭抬起, yaw+ = 機頭右轉。
+     * pitch / yaw 的混控正向與陀螺正向相反, 因此量測值取負號,
+     * 讓 PID 的「設定點 - 量測值」在混控座標中計算; 否則設定點
+     * 為正時迴路會變成正回饋而發散。 */
     bool centered = setRoll  < TRIM_DEADBAND && setRoll  > -TRIM_DEADBAND &&
                     setPitch < TRIM_DEADBAND && setPitch > -TRIM_DEADBAND;
-    rOut = pidRoll.update(setRoll,   gyroNow.roll,  dt, centered);
-    pOut = pidPitch.update(setPitch, gyroNow.pitch, dt, centered);
-    yOut = pidYaw.update(setYaw,     gyroNow.yaw,   dt);
+    rOut = pidRoll.update(setRoll,   gyroNow.roll,   dt, centered);
+    pOut = pidPitch.update(setPitch, -gyroNow.pitch, dt, centered);
+    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,   dt);
   } else {
     pidRoll.reset();
     pidPitch.reset();

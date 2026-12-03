@@ -576,7 +576,12 @@ function resetPad() {
 $('btn-reset').addEventListener('click', () => { resetPad(); dirty = true; });
 
 $('joy-thr').addEventListener('input', (e) => { joyThr = +e.target.value; $('joy-thr-v').textContent = joyThr; dirty = true; });
-$('joy-yaw').addEventListener('input', (e) => { joyYaw = +e.target.value; $('joy-yaw-v').textContent = joyYaw; dirty = true; });
+$('joy-yaw').addEventListener('input', (e) => {
+  /* 設定點慣例: 左推 +200、右推 -200 (滑桿右端數值較小) */
+  joyYaw = -(+e.target.value);
+  $('joy-yaw-v').textContent = joyYaw;
+  dirty = true;
+});
 
 $('btn-arm').addEventListener('click', () => sendOnce({ cmd: 'arm' }));
 $('btn-disarm').addEventListener('click', () => sendOnce({ cmd: 'disarm' }));

@@ -256,7 +256,10 @@ function updatePie(motors) {
   }
 }
 
-/* ---------- 三軸即時角度橫條圖 (Roll/Pitch ±90°, Yaw 0~360°) ---------- */
+/* ---------- 三軸即時角度橫條圖 (Roll/Pitch ±90°, Yaw 0~360°) ----------
+ * 一律照飛控的 IMU 慣例顯示：roll 右傾 +、pitch 抬頭 +、yaw 順時針 +。
+ * 搖桿設定點是另一組慣例 (pitch + = 機頭下壓、yaw + = 機頭左轉)，
+ * 換算負號在飛控 controlStep() 內處理，網頁不要跟著反向。 */
 const ATT_FS = 90;
 
 function updateAngleBars(a) {

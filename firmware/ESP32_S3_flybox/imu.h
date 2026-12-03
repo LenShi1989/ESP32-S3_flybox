@@ -388,8 +388,8 @@ private:
 
     float rollAcc = 0.0f, pitchAcc = 0.0f;
     if (accOk) {
-      /* 靜止時加速度計量到的是「向上」的比力, 機體 +Z 向下 =>
-       * 平放時 _acc.z = -1g。roll 右傾為正、pitch 抬頭為正。 */
+      /* 機體 +Z 軸的加速度慣例: 平放時 _acc.z = +1g、倒置 -1g
+       * (翻機判定也用這個慣例)。roll 右傾為正、pitch 抬頭為正。 */
       rollAcc  = atan2f(_acc.y, _acc.z) * RAD_TO_DEG;
       pitchAcc = atan2f(-_acc.x, sqrtf(_acc.y * _acc.y + _acc.z * _acc.z)) * RAD_TO_DEG;
     }

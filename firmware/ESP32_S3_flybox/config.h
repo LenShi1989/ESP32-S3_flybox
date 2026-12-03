@@ -156,6 +156,12 @@
  *   yaw   繞 +Z: 機頭向右 (由上往下看順時針) 為正
  * 若實機轉動方向相反, 只改對應的 SIGN, 不必改 PID 或混控。
  * 校正方式: 見 docs/調機測試清單.md 的 "IMU 方向" 一節。
+ *
+ * 控制設定點 / 混控正向 (與上面 IMU 正向不同, 係數見 mixer.h):
+ *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉
+ * controlStep() 進 PID 前會把 gyro.pitch / gyro.yaw 取負號轉成控制
+ * 正向, 所以這裡的 SIGN 只依 IMU 實測方向調整, 不要為了修正搖桿
+ * 方向而改。
  * 
  * 修正記錄:
  * - Roll 上下顛倒: IMU_GYRO_ROLL_SIGN 由 +1 改為 -1

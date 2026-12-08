@@ -10,16 +10,18 @@
  * 4 槳 Quad-X (Type-C 機頭朝上, M1~M4 為上槳):
  *
  *        Type-C / 機頭 ^
- *    M1(FL) CCW     M2(FR) CW
+ *    M1(FL) CW      M2(FR) CCW
  *            \   /
  *             \ /
  *              X
  *             / \
  *            /   \
- *    M4(RL) CW      M3(RR) CCW
+ *    M4(RL) CCW      M3(RR) CW
  *          機尾 v
  *
- *   對角同轉向 (M1/M3 = CCW, M2/M4 = CW); 正/反槳需對應馬達轉向。
+ *   對角同轉向 (M1/M3 = CW, M2/M4 = CCW); 正/反槳需對應馬達轉向。
+ *   yaw 係數來自反作用力矩: yaw+ (由上往下看順時針) 加速 CCW 的
+ *   M2/M4, 因此與馬達轉向設定相反的那一組才是 +1。
  *
  * 8 槳 X8 同軸 (4 臂, 每臂上下兩顆反槳):
  *   上槳 M1~M4 位置/轉向同上; 下槳 M5~M8 依序對應同臂
@@ -29,10 +31,10 @@
 /* 每臂係數 [roll, pitch, yaw] (單一槳) */
 #if KK_FRAME == 0
 static const int8_t MIX_ARM[4][3] = {
-  {  1, -1, -1 },  /* M1 FL: roll+, pitch-, yaw-(CCW) */
-  { -1, -1,  1 },  /* M2 FR: roll-, pitch-, yaw+(CW)  */
-  { -1,  1, -1 },  /* M3 RR: roll-, pitch+, yaw-(CCW) */
-  {  1,  1,  1 }   /* M4 RL: roll+, pitch+, yaw+(CW)  */
+  {  1, -1, -1 },  /* M1 FL: roll+, pitch-, yaw-(CW)      */
+  { -1, -1,  1 },  /* M2 FR: roll-, pitch-, yaw+(CCW)     */
+  { -1,  1, -1 },  /* M3 RR: roll-, pitch+, yaw-(CW)      */
+  {  1,  1,  1 }   /* M4 RL: roll+, pitch+, yaw+(CCW)     */
 };
 #else
 static const int8_t MIX_ARM[4][3] = {

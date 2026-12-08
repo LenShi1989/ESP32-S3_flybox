@@ -36,28 +36,32 @@
  * Quad-X 位置 (Type-C 機頭朝上):
  *
  *        Type-C / 機頭 ^
- *    M1(FL) CCW     M2(FR) CW
+ *    M1(FL) CW      M2(FR) CCW
  *            \   /
  *             \ /
  *              X
  *             / \
  *            /   \
- *    M4(RL) CW      M3(RR) CCW
+ *    M4(RL) CCW      M3(RR) CW
  *          機尾 v
+ *
+ * 對角同轉向 (M1/M3 = CW, M2/M4 = CCW)。
+ * 方向是「由上往下看螺旋槳」的轉向, 由馬達線 / ESC 設定決定,
+ * 程式只依此推導 yaw 反作用力矩, 不會改變馬達實際轉向。
  *
  * 8 槳 X8 同軸: M5=FL, M6=FR, M7=RR, M8=RL (同臂下槳, 轉向與上槳相反)
  */
 #define MOTOR_COUNT 4        /* 開機預設: 4 旋翼 Quad-X (X4) */
 #define MAX_MOTORS  8
 
-#define MOTOR1_PIN  5    /* FL, CCW */
-#define MOTOR2_PIN  6    /* FR, CW  */
-#define MOTOR3_PIN  7    /* RR, CCW */
-#define MOTOR4_PIN  8    /* RL, CW  */
-#define MOTOR5_PIN 38    /* FL 下槳, CW  */
-#define MOTOR6_PIN 39    /* FR 下槳, CCW (預設改為狀態燈, 見檔尾) */
-#define MOTOR7_PIN  3    /* RR 下槳, CW  */
-#define MOTOR8_PIN  4    /* RL 下槳, CCW */
+#define MOTOR1_PIN  5    /* FL, CW  */
+#define MOTOR2_PIN  6    /* FR, CCW */
+#define MOTOR3_PIN  7    /* RR, CW  */
+#define MOTOR4_PIN  8    /* RL, CCW */
+#define MOTOR5_PIN 38    /* FL 下槳, CCW */
+#define MOTOR6_PIN 39    /* FR 下槳, CW (預設改為狀態燈, 見檔尾) */
+#define MOTOR7_PIN  3    /* RR 下槳, CCW */
+#define MOTOR8_PIN  4    /* RL 下槳, CW  */
 
 #define ESC_MIN        1000
 #define ESC_MAX        2000
@@ -89,6 +93,20 @@
 #define MOTOR_MIN_US  1000
 #define MOTOR_MIN_MIN 1000
 #define MOTOR_MIN_MAX 1500
+
+/* ---------- 單顆馬達測試 (拆槳用) ----------
+ * {"cmd":"mottest","index":N,"value":1300,"ms":3000}
+ * index 1~8 = 只讓該顆馬達以 value 轉動 ms 毫秒, index 0 = 停止;
+ * 測試期間其餘馬達保持 ESC_MIN, 解鎖中 / ESC 校正中會拒絕執行,
+ * 時間到自動結束並回 {"evt":"mottest","index":N}。
+ * 數值不存 NVS。
+ */
+#define MOTOR_TEST_US     1300
+#define MOTOR_TEST_MS     3000
+#define MOTOR_TEST_MIN_US 1000
+#define MOTOR_TEST_MAX_US 2000
+#define MOTOR_TEST_MIN_MS 100
+#define MOTOR_TEST_MAX_MS 10000
 
 /* ---------- 機架設定 ---------- */
 #define KK_FRAME 0   /* 0 = Quad-X (預設 X4), 1 = Quad-+ */

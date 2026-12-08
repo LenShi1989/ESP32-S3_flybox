@@ -11,7 +11,8 @@
  * - 姿態: 互補濾波 (陀螺 + 加速度計 + 地磁), 遙測回報 roll/pitch/yaw
  * - RS-232 (UART1, 115200 8N1) 與 WT32-ETH01 接收機交換單行 JSON
  *   命令: ping / led / arm / disarm / calibrate (bmi270/bmm150) / nopid /
- *         throttle / hold / motors / setpoints / pid / motmin / telemetry / status
+ *         throttle / hold / motors / setpoints / pid / motmin / mottest /
+ *         telemetry / status
  * - 開機預設 4 槳 Quad-X (X4), 可執行中切換 8 槳 X8 同軸
  * - 狀態燈: 板載 RGB + 外接 G39 LED, 由遙控器 led 命令控制
  * - 機頭方向 = USB Type-C 接口方向
@@ -64,6 +65,10 @@ uint8_t  ledValue = 0;
 
 uint16_t motorMin[MAX_MOTORS];
 float    motorUs[MAX_MOTORS];
+
+uint8_t  testMotor   = 0;              /* 單顆馬達測試: 0=未啟動, 1~8=測試中的馬達 */
+uint16_t testUs      = MOTOR_TEST_US;  /* 測試用 PWM */
+uint32_t testUntilMs = 0;              /* 測試結束時間 (millis) */
 
 uint32_t lastCtrlUs = 0;
 uint32_t lastTelMs  = 0;
@@ -203,6 +208,24 @@ static void controlStep(float dt) {
     escWriteUs(i, v);
   }
 
+  /* 單顆馬達測試: 只讓 testMotor 以 testUs 轉動, 其餘維持 ESC_MIN。
+   * 解鎖後立即取消, 避免與混控輸出打架。 */
+  if (testMotor) {
+    if (!armed && millis() < testUntilMs) {
+      for (uint8_t i = 0; i < MAX_MOTORS; i++) {
+        float v = (i == (uint8_t)(testMotor - 1)) ? (float)testUs : (float)ESC_MIN;
+        motorUs[i] = v;
+        escWriteUs(i, v);
+      }
+    } else {
+      uint8_t done = testMotor;
+      testMotor = 0;
+      char b[48];
+      snprintf(b, sizeof b, "{\"evt\":\"mottest\",\"index\":%u}", (unsigned)done);
+      linkSendLine(b);
+    }
+  }
+
   if (armed && (millis() - lastCmdMs > FAILSAFE_MS)) {
     armed = false;
     hold  = false;
@@ -281,6 +304,7 @@ static void handleCommand(char* s) {
     if (imu.upsideDown()) { linkSendLine("{\"err\":\"flip\"}"); return; }
     throttleUs = ESC_MIN;
     hold = false;
+    testMotor = 0;
     armed = true;
     ackCmd("arm");
 
@@ -389,6 +413,28 @@ static void handleCommand(char* s) {
       pref.putUShort(k, motorMin[idx - 1]);
     }
     ackCmd("motmin");
+
+  } else if (!strcmp(cmd, "mottest")) {
+    if (armed || pidBypass) { linkSendLine("{\"err\":\"armed\"}"); return; }
+    long idx = jInt(s, "index", 0);
+    long val = jInt(s, "value", MOTOR_TEST_US);
+    long ms  = jInt(s, "ms", MOTOR_TEST_MS);
+
+    if (idx == 0) {
+      testMotor = 0;                     /* 停止 */
+      ackCmd("mottest");
+    } else if (idx < 1 || idx > MAX_MOTORS || !motorOutputEnabled((uint8_t)idx - 1)) {
+      linkSendLine("{\"err\":\"mottest\"}");
+    } else {
+      if (val < MOTOR_TEST_MIN_US) val = MOTOR_TEST_MIN_US;
+      if (val > MOTOR_TEST_MAX_US) val = MOTOR_TEST_MAX_US;
+      if (ms < MOTOR_TEST_MIN_MS) ms = MOTOR_TEST_MIN_MS;
+      if (ms > MOTOR_TEST_MAX_MS) ms = MOTOR_TEST_MAX_MS;
+      testUs      = (uint16_t)val;
+      testMotor   = (uint8_t)idx;
+      testUntilMs = millis() + (uint32_t)ms;
+      ackCmd("mottest");
+    }
 
   } else if (!strcmp(cmd, "telemetry")) {
     long v = jInt(s, "value", telIntervalMs);

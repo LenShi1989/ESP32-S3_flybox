@@ -161,8 +161,8 @@ function applyTelemetry(t) {
   $('t-gr').textContent = t.gyro.roll.toFixed(1);
   $('t-gp').textContent = t.gyro.pitch.toFixed(1);
   $('t-gy').textContent = t.gyro.yaw.toFixed(1);
-  const motorLabels = ['M1 FL CCW', 'M2 FR CW', 'M3 RR CCW', 'M4 RL CW',
-                       'M5 FL 下槳 CW', 'M6 FR 下槳 CCW', 'M7 RR 下槳 CW', 'M8 RL 下槳 CCW'];
+  const motorLabels = ['M1 FL CW', 'M2 FR CCW', 'M3 RR CW', 'M4 RL CCW',
+                       'M5 FL 下槳 CCW', 'M6 FR 下槳 CW', 'M7 RR 下槳 CCW', 'M8 RL 下槳 CW'];
   $('t-motor').textContent = (t.motor || []).map(function (value, i) {
     return (motorLabels[i] || ('M' + (i + 1))) + ':' + value;
   }).join(' · ');
@@ -695,6 +695,37 @@ $('mmin-save').addEventListener('click', () => {
       $('mmin-state').textContent = '已送出，飛控確認 ' + (8 - mminPending) + '/8';
   }, 2000);
 });
+
+/* ---------- 單顆馬達測試 (mottest, 拆槳用) ---------- */
+function mtestUsVal() {
+  const el = $('mtest-us');
+  let v = parseInt(el.value, 10);
+  if (!isFinite(v)) v = 1300;
+  v = Math.max(1000, Math.min(2000, v));
+  el.value = v;
+  return v;
+}
+function mtestMsVal() {
+  const el = $('mtest-ms');
+  let v = parseInt(el.value, 10);
+  if (!isFinite(v)) v = 3;
+  v = Math.max(1, Math.min(10, v));
+  el.value = v;
+  return v;
+}
+function mtestRun(i) {
+  const sec = mtestMsVal(), us = mtestUsVal();
+  $('mtest-state').textContent = 'M' + i + ' 測試中 ' + sec + ' 秒 (' + us + 'us)...';
+  sendCmd({ cmd: 'mottest', index: i, value: us, ms: sec * 1000 });
+}
+function mtestStop() {
+  sendCmd({ cmd: 'mottest', index: 0 });
+  $('mtest-state').textContent = '已送出停止';
+}
+Array.prototype.forEach.call(document.querySelectorAll('[data-mtest]'), (b) => {
+  b.addEventListener('click', () => mtestRun(+b.dataset.mtest));
+});
+$('mtest-stop').addEventListener('click', mtestStop);
 
 /* ---------- 啟動 ---------- */
 function start() {

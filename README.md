@@ -187,17 +187,21 @@ https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json
 
 ```
     Type-C / 機頭 ↑
-    M1(FL) CCW     M2(FR) CW
+    M1(FL) CW      M2(FR) CCW
             \   /
              \ /
               X
              / \
             /   \
-    M4(RL) CW      M3(RR) CCW
+    M4(RL) CCW      M3(RR) CW
           機尾 ↓
 ```
 
-X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
+對角同轉向：M1/M3 順時針 (CW)、M2/M4 逆時針 (CCW)。轉向由馬達線 / ESC 設定決定，
+程式只依此推導 yaw 的反作用力矩（yaw+ = 由上往下看順時針 → 加速 CCW 的 M2/M4）。
+
+X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反
+（M5/M7 = CCW、M6/M8 = CW）。
 
 ## 序列命令
 
@@ -214,6 +218,7 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 | motors    | `{"cmd":"motors","count":8}`                          | 切換 4 / 8 槳                           |
 | pid       | `{"cmd":"pid","axis":"roll","kp":3,"ki":0.08,"kd":8}` | 線上調 PID                              |
 | motmin    | `{"cmd":"motmin","index":1,"value":1050}`             | 最低啟動 PWM（index 0=全部，存 NVS）    |
+| mottest   | `{"cmd":"mottest","index":1,"value":1300,"ms":3000}` | 單顆馬達測試：只有該顆以 value 轉 ms（index 0=停止，解鎖中拒絕） |
 | nopid     | `{"cmd":"nopid","on":1}`                              | ESC 行程校正：略過 PID                  |
 | mode      | `{"cmd":"mode","mode":"manual"}`                      | 控制模式：`auto`（PID+濾波+配平）/ `manual`（無 PID 平衡） |
 | calibrate | `{"cmd":"calibrate","sensor":"bmi270"}`               | BMI270 陀螺零點 + Roll/Pitch 歸零（解鎖中拒絕） |
@@ -453,6 +458,8 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 - **PID 參數校正**：網頁「PID 設定」頁，roll / pitch / yaw 各自 Kp / Ki / Kd，
   下傳 `{"cmd":"pid","axis":...}`。
 - **PWM 馬達最低啟動數值設定**：網頁「馬達校正」頁，M1–M8 各自設定並下傳 `motmin`。
+- **單顆馬達測試**：同一頁的「單顆馬達測試」按鈕（M1–M8），拆槳後按一下即讓該顆馬達
+  以指定 PWM / 秒數單獨轉動（`mottest`），用來確認 index 與實體位置、轉向是否正確。
 - **未校正搖桿的行程對應**：Pitch/Roll 在尚未做搖桿校正時，以開機讀值為中心、
   依實際推過的行程換算；推過 `AUTO_SPAN_MIN`（200 counts）就採用實際值，推到機械端點
   即為滿刻度，回中必定為 0。若搖桿行程明顯不對稱，還是做一次完整校正最準。

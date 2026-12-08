@@ -43,14 +43,87 @@ static const int8_t MIX_ARM[4][3] = {
 };
 #endif
 
-/* 依 motorCount (4 或 8) 計算各馬達輸出 (us) */
+/* 混控結果: 供主程式回報與 anti-windup 使用。
+ * rpyScale < 1 表示 roll/pitch 為避免輸出超出 ESC 行程而被縮小;
+ * yawScale < 1 表示 yaw 已被行程限制。 */
+struct MixerInfo {
+  float rpyScale;
+  float yawScale;
+  bool  saturated;
+};
+
+/* 依 motorCount (4 或 8) 計算各馬達輸出 (us)。
+ *
+ * 參考 ArduPilot AP_MotorsMatrix::output_armed_stabilizing():
+ *   1. 先計算 yaw 在目前油門下每個馬達還剩多少行程, 把 yaw 限制在
+ *      可容納範圍 (yaw 優先, 不被 roll/pitch 吃掉)。
+ *   2. 再把 roll/pitch 修正量依剩餘行程等比縮小 (rpyScale), 讓所有
+ *      馬達輸出都落在 ESC_MIN~ESC_MAX, 避免硬切造成姿態突然改變。
+ *   3. 油門本身不改; 因此低油門時不會為了修正而自行加油門。
+ *
+ * info 可為 nullptr; 有傳入時回填縮放比例與是否飽和。
+ */
 static inline void mixerCompute(uint8_t motorCount, float thr,
-                                float roll, float pitch, float yaw, float* out) {
+                                float roll, float pitch, float yaw, float* out,
+                                MixerInfo* info = nullptr) {
   uint8_t n = (motorCount == 8) ? 8 : 4;
+  if (n > MAX_MOTORS) n = MAX_MOTORS;
+
+  if (thr < ESC_MIN) thr = ESC_MIN;
+  if (thr > ESC_MAX) thr = ESC_MAX;
+
+  /* ---- 第一步: 限制 yaw, 保留每個馬達的行程 ---- */
+  float yawLimit = fabsf(yaw);
   for (uint8_t i = 0; i < n; i++) {
     uint8_t a = i & 3;
-    float y = (i < 4) ? yaw : -yaw;   /* 同軸下槳 yaw 反號 */
-    out[i] = thr + MIX_ARM[a][0] * roll + MIX_ARM[a][1] * pitch + MIX_ARM[a][2] * y;
+    const float yawFactor = (i < 4) ? (float)MIX_ARM[a][2]
+                                    : -(float)MIX_ARM[a][2];
+    if (yawFactor == 0.0f) continue;
+    const float room = (yaw * yawFactor > 0.0f) ? (ESC_MAX - thr)
+                                                : (thr - ESC_MIN);
+    const float motorLimit = room / fabsf(yawFactor);
+    if (motorLimit < yawLimit) yawLimit = motorLimit;
+  }
+  if (yawLimit < 0.0f) yawLimit = 0.0f;
+  const float yawApplied = (yaw >= 0.0f) ? yawLimit : -yawLimit;
+
+  /* ---- 第二步: 依剩餘行程縮小 roll/pitch ---- */
+  float rpyScale = 1.0f;
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t a = i & 3;
+    const float yawFactor = (i < 4) ? (float)MIX_ARM[a][2]
+                                    : -(float)MIX_ARM[a][2];
+    const float base = thr + yawApplied * yawFactor;
+    const float rp = (float)MIX_ARM[a][0] * roll +
+                     (float)MIX_ARM[a][1] * pitch;
+    if (rp > 0.0f) {
+      const float s = (ESC_MAX - base) / rp;
+      if (s < rpyScale) rpyScale = s;
+    } else if (rp < 0.0f) {
+      const float s = (base - ESC_MIN) / (-rp);
+      if (s < rpyScale) rpyScale = s;
+    }
+  }
+  if (rpyScale < 0.0f) rpyScale = 0.0f;
+  if (rpyScale > 1.0f) rpyScale = 1.0f;
+
+  /* ---- 第三步: 輸出 ---- */
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t a = i & 3;
+    const float yawFactor = (i < 4) ? (float)MIX_ARM[a][2]
+                                    : -(float)MIX_ARM[a][2];
+    float v = thr + yawApplied * yawFactor
+                  + rpyScale * ((float)MIX_ARM[a][0] * roll +
+                                (float)MIX_ARM[a][1] * pitch);
+    if (v < ESC_MIN) v = ESC_MIN;
+    if (v > ESC_MAX) v = ESC_MAX;
+    out[i] = v;
+  }
+
+  if (info) {
+    info->rpyScale  = rpyScale;
+    info->yawScale  = (fabsf(yaw) > 0.001f) ? (yawLimit / fabsf(yaw)) : 1.0f;
+    info->saturated = (rpyScale < 0.999f || yawLimit < fabsf(yaw) - 0.001f);
   }
 }
 

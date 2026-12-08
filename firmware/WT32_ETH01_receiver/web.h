@@ -119,6 +119,14 @@ static String buildStatusJson() {
   s += ",\"kk\":{\"lines\":" + String(gKkLines);
   s += ",\"age\":" + String(gLastTelemetryMs ? (millis() - gLastTelemetryMs) : 999999) + "}";
 
+  /* 遙控器/網頁 -> 飛控控制命令監看。stale=1 表示超過
+   * LINK_CTRL_TIMEOUT_MS 沒有控制命令; 飛控會自行 failsafe。 */
+  const uint32_t ctrlAge = gCtrlSeen ? (millis() - gLastCtrlMs) : 999999UL;
+  s += ",\"ctrl\":{\"count\":" + String(gCtrlCount);
+  s += ",\"age\":" + String(ctrlAge);
+  s += ",\"stale\":" + String((!gCtrlSeen || ctrlAge > LINK_CTRL_TIMEOUT_MS) ? 1 : 0);
+  s += ",\"client\":" + String(gCtrlClient) + "}";
+
   s += ",\"droneId\":" + String(gSet.droneId);
   s += ",\"token\":\"" + gSet.deviceToken + "\"}";
   return s;
@@ -143,9 +151,11 @@ static String arg(AsyncWebServerRequest* r, const char* name, const char* def = 
 
 /* ================= WebSocket 事件 ================= */
 
-/* 送出命令並廣播串口監控幀 (網頁 RS232 串口通訊頁即時顯示 TX) */
-static inline void kkSendLog(const String& s) {
+/* 送出命令並廣播串口監控幀 (網頁 RS232 串口通訊頁即時顯示 TX)。
+ * clientId: WebSocket client id; 由 HTTP API 送出時為 0。 */
+static inline void kkSendLog(const String& s, uint32_t clientId = 0) {
   kkSend(s);
+  kkNoteControl(clientId);
   ws.textAll("{\"ser\":{\"dir\":\"tx\",\"data\":\"" + jsonEscape(s) + "\"}}");
 }
 
@@ -159,7 +169,7 @@ static void onWsEvent(AsyncWebSocket* s, AsyncWebSocketClient* c,
     AwsFrameInfo* info = (AwsFrameInfo*)arg;
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
       String msg = String((char*)data).substring(0, len);
-      if (msg.startsWith("{")) kkSendLog(msg);   /* 控制命令直通飛控板 */
+      if (msg.startsWith("{")) kkSendLog(msg, c->id());   /* 控制命令直通飛控板 */
     }
   }
 }

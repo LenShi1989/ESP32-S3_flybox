@@ -4,7 +4,7 @@
 /* =============================================================
  * WT32-ETH01 接收機 (Receiver) 設定
  * -------------------------------------------------------------
- * 版本 (Version): 2.3.3   (見 FW_VERSION)
+ * 版本 (Version): 2.5.0   (見 FW_VERSION)
  * 名稱 (Name):    WT32-ETH01 Receiver
  * -------------------------------------------------------------
  * 功能:
@@ -20,7 +20,7 @@
 #include <Arduino.h>
 
 #define FW_NAME    "WT32-ETH01 Receiver"
-#define FW_VERSION "2.4.0"
+#define FW_VERSION "2.5.0"
 
 /* ---------- 與 ESP32-S3 Flybox 飛控板的 UART ---------- */
 #define KK_RX_PIN   5
@@ -29,6 +29,13 @@
  * 若仍需連接舊 ESP32-S3 Flybox 飛控板 (8MHz SoftwareSerial, 上限 9600), 請改回 9600
  * 並同步調整飛控 config.h 的 RS232_BAUD 與遙測間隔。 */
 #define KK_BAUD     115200
+
+/* ---------- 控制命令監看 ----------
+ * 接收機只記錄「遙控器/網頁 -> 飛控」控制命令的最後時間並回報，
+ * 不主動上鎖；飛控本身在 FAILSAFE_MS 後會執行 failsafe。
+ * 遙控器正常以 20Hz 連續送 setpoints/throttle，1 秒未收到視為 stale。
+ */
+#define LINK_CTRL_TIMEOUT_MS 1000
 
 /* ---------- 外接感測器 (GPS x2 + 雷射測距) ----------
  * 三支腳都只當 RX (模組 TX -> 本機 RX, 必須共地), 因此選用

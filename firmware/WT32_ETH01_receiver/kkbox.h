@@ -16,6 +16,19 @@ static String gLastAck = "";
 static String gLastEvt = "";
 static uint32_t gKkLines = 0;         /* 累計收到行數 */
 
+/* 控制命令監看: 最後一次由遙控器/網頁送到飛控的 {…} 命令。 */
+static uint32_t gLastCtrlMs = 0;
+static uint32_t gCtrlCount  = 0;
+static uint32_t gCtrlClient = 0;      /* WebSocket client id, 0=HTTP API */
+static bool     gCtrlSeen   = false;
+
+static inline void kkNoteControl(uint32_t clientId) {
+  gLastCtrlMs = millis();
+  gCtrlCount++;
+  gCtrlClient = clientId;
+  gCtrlSeen = true;
+}
+
 static String gRxBuf;
 
 static inline void kkBegin() {

@@ -4,7 +4,7 @@
 /* =============================================================
  * ESP32 D1 mini 遙控器 (RC) 設定 — 純 2.4G WiFi 版
  * -------------------------------------------------------------
- * 版本 (Version): 2.4.0   (見 FW_VERSION)
+ * 版本 (Version): 2.5.0   (見 FW_VERSION)
  * 名稱 (Name):    ESP32 D1 mini RC
  * -------------------------------------------------------------
  * 功能:
@@ -20,7 +20,7 @@
 #include <Arduino.h>
 
 #define FW_NAME "ESP32 D1 mini RC"
-#define FW_VERSION "2.4.0"
+#define FW_VERSION "2.5.0"
 
 /* ---------- OLED (SSD1306 I2C, 沿用測試碼接線) ---------- */
 #define OLED_SDA 17
@@ -66,6 +66,23 @@
 #define STICK_REVERSE_PITCH 1
 #define STICK_REVERSE_ROLL  0
 #define STICK_REVERSE_YAW   0
+
+/* ---------- ArduPilot 風格搖桿整形 ----------
+ * input_expo() 對應 ArduPilot AP_Math input_expo():
+ *   out = (1-expo)*x / (1-expo*|x|)
+ * 端點不變, 中央附近較細膩; ACRO_RP_EXPO 預設 0.3。
+ * 油門曲線對應 AP_Math throttle_curve(): PILOT_THR_MID 是搖桿中點
+ * 對應的油門比例 (0.5 等於原本線性曲線), PILOT_THR_EXPO 為曲率。
+ * PILOT_Y_RATE_TC 對 yaw 設定點做一階低通, 對應 PILOT_Y_RATE_TC。
+ * 這些值只影響遙控器送出的設定點, 不改變飛控既有方向定義。
+ */
+#define PILOT_RP_RATE    200.0f   /* roll/pitch 滿刻度角速率 (deg/s) */
+#define PILOT_Y_RATE     200.0f   /* yaw 滿刻度角速率 (deg/s) */
+#define PILOT_RP_EXPO    0.30f    /* roll/pitch expo, 0=線性 */
+#define PILOT_Y_EXPO     0.00f    /* yaw expo, 0=線性 */
+#define PILOT_THR_MID    0.50f    /* 搖桿中點油門比例 (0~1) */
+#define PILOT_THR_EXPO   0.00f    /* 油門曲線指數, 0=線性 */
+#define PILOT_Y_RATE_TC  0.10f    /* yaw 設定點平滑時間常數 (秒), 0=停用 */
 
 /* ---------- 遙控命令傳送 ---------- */
 #define LINK_SEND_MS     50       /* 20Hz 連續傳送硬體搖桿命令 */

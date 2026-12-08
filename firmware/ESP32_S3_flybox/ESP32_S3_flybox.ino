@@ -1,7 +1,7 @@
 /*
  * ESP32-S3 飛控板 (M5Stack AtomS3R-Ext) 韌體
  * ---------------------------------------------------------------
- * 版本 (Version): 2.4.0        (見 config.h 的 FW_VERSION)
+ * 版本 (Version): 2.5.0        (見 config.h 的 FW_VERSION)
  * 名稱 (Name):    ESP32-S3 Flybox
  * ---------------------------------------------------------------
  * - Arduino IDE 1.8.19 / ESP32 core 2.x 或 3.x
@@ -67,8 +67,10 @@ float    motorUs[MAX_MOTORS];
 
 uint32_t lastCtrlUs = 0;
 uint32_t lastTelMs  = 0;
-uint32_t lastCmdMs  = 0;
+uint32_t lastControlMs = 0;   /* 最後一筆飛行控制命令 (failsafe 計時用) */
 uint32_t lastLedMs  = 0;
+
+MixerInfo mixInfo = { 1.0f, 1.0f, false };
 
 Preferences pref;
 
@@ -143,7 +145,25 @@ static void updateLed() {
 
 /* ---------------- 控制回路 ---------------- */
 /* 固定頻率: 讀 IMU -> PID -> 混控 -> 輸出 ESC */
+static void resetControlState() {
+  setRoll = setPitch = setYaw = 0.0f;
+  pidRoll.reset();
+  pidPitch.reset();
+  pidYaw.reset();
+}
+
 static void controlStep(float dt) {
+  /* ArduPilot 風格 failsafe: 只認飛行控制命令 (setpoints / throttle /
+   * arm / disarm / hold / mode / nopid / motors)。ping、PID 調參、
+   * 遙測設定等一般命令不會延長飛行許可。 */
+  if (armed && (millis() - lastControlMs > FAILSAFE_MS)) {
+    armed = false;
+    hold  = false;
+    throttleUs = ESC_MIN;
+    resetControlState();
+    linkSendLine("{\"evt\":\"failsafe\"}");
+  }
+
   gyroNow = imu.update();
 
   /* 翻機保護: IMU 偵測到機體上下翻轉, 立即上鎖並停止所有馬達。
@@ -151,9 +171,13 @@ static void controlStep(float dt) {
   if (armed && imu.flipped()) {
     armed = false;
     hold  = false;
-    setRoll = setPitch = setYaw = 0.0f;
+    throttleUs = ESC_MIN;
+    resetControlState();
     linkSendLine("{\"evt\":\"flip\"}");
   }
+
+  /* 上一輪混控若已飽和, 本輪禁止積分成長 (車輪式 anti-windup)。 */
+  const bool mixSatPrev = mixInfo.saturated;
 
   float rOut = 0.0f, pOut = 0.0f, yOut = 0.0f;
   if (armed && !pidBypass && ctrlMode == CTRL_MODE_MANUAL) {
@@ -166,9 +190,10 @@ static void controlStep(float dt) {
     pidPitch.reset();
     pidYaw.reset();
   } else if (armed && !pidBypass) {
-    /* 自動配平: 僅在 roll/pitch 搖桿置中時累積積分, 依陀螺殘餘轉速
-     * 緩慢學習配平量; 搖桿離開中央即凍結 (保留配平值)。
-     * yaw 積分維持常開。
+    /* 自動配平: 僅在 roll/pitch 搖桿置中且混控未飽和時累積積分,
+     * 依陀螺殘餘轉速緩慢學習配平量; 其他情況只允許積分往減少誤差
+     * 的方向變化 (ArduPilot shrink-not-grow)。yaw 積分在混控飽和時
+     * 同樣暫停成長。
      *
      * 座標慣例: 混控 (mixer.h) 與搖桿設定點的正向是
      *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉;
@@ -179,9 +204,10 @@ static void controlStep(float dt) {
      * 為正時迴路會變成正回饋而發散。 */
     bool centered = setRoll  < TRIM_DEADBAND && setRoll  > -TRIM_DEADBAND &&
                     setPitch < TRIM_DEADBAND && setPitch > -TRIM_DEADBAND;
-    rOut = pidRoll.update(setRoll,   gyroNow.roll,   dt, centered);
-    pOut = pidPitch.update(setPitch, -gyroNow.pitch, dt, centered);
-    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,   dt);
+    /* PID::update 的第四參數 limit=true = 限制積分成長 (ArduPilot 語意)。 */
+    rOut = pidRoll.update(setRoll,   gyroNow.roll,   dt, !centered || mixSatPrev);
+    pOut = pidPitch.update(setPitch, -gyroNow.pitch, dt, !centered || mixSatPrev);
+    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,   dt, mixSatPrev);
   } else {
     pidRoll.reset();
     pidPitch.reset();
@@ -189,7 +215,7 @@ static void controlStep(float dt) {
   }
 
   float thr = armed ? (float)throttleUs : (float)ESC_MIN;
-  mixerCompute(motorCount, thr, rOut, pOut, yOut, motorUs);
+  mixerCompute(motorCount, thr, rOut, pOut, yOut, motorUs, &mixInfo);
 
   /* 油門離開 1000us 後, 各馬達至少輸出其最低啟動 PWM, 避免低油門
    * 時因 ESC 死區不同而個別停轉。ESC 行程校正 (nopid) 期間不套用。 */
@@ -201,12 +227,6 @@ static void controlStep(float dt) {
     if (v > ESC_MAX) v = ESC_MAX;
     motorUs[i] = v;
     escWriteUs(i, v);
-  }
-
-  if (armed && (millis() - lastCmdMs > FAILSAFE_MS)) {
-    armed = false;
-    hold  = false;
-    linkSendLine("{\"evt\":\"failsafe\"}");
   }
 }
 
@@ -225,7 +245,7 @@ static void sendTelemetry() {
   char buf[448];
   int n = snprintf(buf, sizeof buf,
     "{\"t\":%lu,\"armed\":%d,\"mcount\":%u,\"hold\":%d,\"magok\":%d,\"mode\":%d,"
-    "\"flip\":%d,"
+    "\"flip\":%d,\"sat\":%d,"
     "\"gyro\":{\"roll\":%d,\"pitch\":%d,\"yaw\":%d},"
     "\"att\":{\"roll\":%d,\"pitch\":%d,\"yaw\":%d},"
     "\"acc\":{\"x\":%d,\"y\":%d,\"z\":%d},"
@@ -234,6 +254,7 @@ static void sendTelemetry() {
     "\"motor\":[",
     (unsigned long)now, armed ? 1 : 0, (unsigned)motorCount, hold ? 1 : 0,
     imu.magOk() ? 1 : 0, (unsigned)ctrlMode, imu.flipped() ? 1 : 0,
+    mixInfo.saturated ? 1 : 0,
     (int)lroundf(gyroNow.roll), (int)lroundf(gyroNow.pitch), (int)lroundf(gyroNow.yaw),
     (int)lroundf(att.roll), (int)lroundf(att.pitch), ((int)lroundf(att.yaw)) % 360,
     (int)lroundf(acc.x * 1000.0f), (int)lroundf(acc.y * 1000.0f), (int)lroundf(acc.z * 1000.0f),
@@ -248,19 +269,41 @@ static void sendTelemetry() {
 }
 
 /* ---------------- 命令解析 ---------------- */
-static void applyPid(const char* axis, float kp, float ki, float kd) {
+static void applyPid(const char* s, const char* axis) {
   PID* p = 0;
   if      (!strcmp(axis, "roll"))  p = &pidRoll;
   else if (!strcmp(axis, "pitch")) p = &pidPitch;
   else if (!strcmp(axis, "yaw"))   p = &pidYaw;
-  if (p) p->setTunings(kp, ki, kd);
+  if (!p) return;
+
+  /* 舊遙控器只送 kp/ki/kd; 未送的欄位沿用目前值, 避免把新參數歸零。 */
+  p->setTunings(jFloat(s, "kp", p->kp()),
+                jFloat(s, "ki", p->ki()),
+                jFloat(s, "kd", p->kd()));
+  if (jHas(s, "ff") || jHas(s, "dff")) {
+    p->setFF(jFloat(s, "ff",  p->kff()),
+             jFloat(s, "dff", p->kdff()));
+  }
+  if (jHas(s, "fltt") || jHas(s, "flte") || jHas(s, "fltd")) {
+    p->setFilters(jFloat(s, "fltt", PID_FILT_T_HZ),
+                  jFloat(s, "flte", PID_FILT_E_HZ),
+                  jFloat(s, "fltd", PID_FILT_D_HZ));
+  }
+  if (jHas(s, "pdmax")) p->setPDLimit(jFloat(s, "pdmax", 0.0f));
 }
 
 static void handleCommand(char* s) {
-  lastCmdMs = millis();
-
   char cmd[16];
   if (!jStr(s, "cmd", cmd, sizeof cmd)) return;
+
+  /* 飛行 failsafe 只由控制命令更新, 避免一般設定命令 (ping / pid /
+   * telemetry...) 延長飛行許可。 */
+  if (!strcmp(cmd, "setpoints") || !strcmp(cmd, "throttle") ||
+      !strcmp(cmd, "arm") || !strcmp(cmd, "disarm") ||
+      !strcmp(cmd, "hold") || !strcmp(cmd, "mode") ||
+      !strcmp(cmd, "nopid") || !strcmp(cmd, "motors")) {
+    lastControlMs = millis();
+  }
 
   if (!strcmp(cmd, "ping")) {
     ackCmd("ping");
@@ -277,16 +320,25 @@ static void handleCommand(char* s) {
     linkSendLine(b);
 
   } else if (!strcmp(cmd, "arm")) {
-    if (!imu.ok()) { linkSendLine("{\"err\":\"imu\"}"); return; }
+    /* ArduPilot 風格解鎖前檢查: IMU 正常、機體未倒置、油門在最低點。 */
+    if (!imu.ok() || !imu.attReady()) { linkSendLine("{\"err\":\"imu\"}"); return; }
     if (imu.upsideDown()) { linkSendLine("{\"err\":\"flip\"}"); return; }
+    if (throttleUs > ESC_MIN + ARM_THROTTLE_US) {
+      linkSendLine("{\"err\":\"throttle\"}");
+      return;
+    }
+    resetControlState();
     throttleUs = ESC_MIN;
     hold = false;
     armed = true;
+    lastControlMs = millis();
     ackCmd("arm");
 
   } else if (!strcmp(cmd, "disarm")) {
     armed = false;
     hold = false;
+    throttleUs = ESC_MIN;
+    resetControlState();
     ackCmd("disarm");
 
   } else if (!strcmp(cmd, "calibrate")) {
@@ -330,9 +382,7 @@ static void handleCommand(char* s) {
     char mode[8] = "auto";
     jStr(s, "mode", mode, sizeof mode);
     ctrlMode = !strcmp(mode, "manual") ? CTRL_MODE_MANUAL : CTRL_MODE_AUTO;
-    pidRoll.reset();
-    pidPitch.reset();
-    pidYaw.reset();
+    resetControlState();
     char b[64];
     snprintf(b, sizeof b, "{\"ack\":\"mode\",\"mode\":\"%s\"}",
              ctrlMode == CTRL_MODE_MANUAL ? "manual" : "auto");
@@ -370,7 +420,7 @@ static void handleCommand(char* s) {
   } else if (!strcmp(cmd, "pid")) {
     char axis[8] = "roll";
     jStr(s, "axis", axis, sizeof axis);
-    applyPid(axis, jFloat(s, "kp", 0), jFloat(s, "ki", 0), jFloat(s, "kd", 0));
+    applyPid(s, axis);
     ackCmd("pid");
 
   } else if (!strcmp(cmd, "motmin")) {
@@ -398,14 +448,15 @@ static void handleCommand(char* s) {
     ackCmd("telemetry");
 
   } else if (!strcmp(cmd, "status")) {
-    char b[288];
+    char b[320];
     int n = snprintf(b, sizeof b,
       "{\"ack\":\"status\",\"fw\":\"" FW_NAME "\",\"ver\":\"" FW_VERSION "\","
       "\"armed\":%d,\"thr\":%ld,\"tel\":%u,\"mcount\":%u,\"hold\":%d,\"mode\":%d,"
-      "\"magok\":%d,\"flip\":%d,\"mmin\":[",
+      "\"magok\":%d,\"flip\":%d,\"sat\":%d,\"mmin\":[",
       armed ? 1 : 0, throttleUs, (unsigned)telIntervalMs,
       (unsigned)motorCount, hold ? 1 : 0, (unsigned)ctrlMode,
-      imu.magOk() ? 1 : 0, imu.flipped() ? 1 : 0);
+      imu.magOk() ? 1 : 0, imu.flipped() ? 1 : 0,
+      mixInfo.saturated ? 1 : 0);
     for (uint8_t i = 0; i < MAX_MOTORS && n > 0 && n < (int)sizeof b; i++) {
       n += snprintf(b + n, sizeof b - n, i ? ",%u" : "%u", (unsigned)motorMin[i]);
     }
@@ -476,6 +527,17 @@ void setup() {
   pidPitch.setIntegralLimit(PID_I_LIMIT);
   pidYaw.setIntegralLimit(PID_I_LIMIT);
 
+  /* ArduPilot 風格前饋與濾波 (預設值見 config.h)。 */
+  pidRoll.setFF(PID_ROLL_KFF, PID_ROLL_KDFF);
+  pidPitch.setFF(PID_PITCH_KFF, PID_PITCH_KDFF);
+  pidYaw.setFF(PID_YAW_KFF, PID_YAW_KDFF);
+  pidRoll.setFilters(PID_FILT_T_HZ, PID_FILT_E_HZ, PID_FILT_D_HZ);
+  pidPitch.setFilters(PID_FILT_T_HZ, PID_FILT_E_HZ, PID_FILT_D_HZ);
+  pidYaw.setFilters(PID_FILT_T_HZ, PID_FILT_E_HZ, PID_FILT_D_HZ);
+  pidRoll.setPDLimit(PID_PD_LIMIT);
+  pidPitch.setPDLimit(PID_PD_LIMIT);
+  pidYaw.setPDLimit(PID_PD_LIMIT);
+
   /* 開機校正: 機體必須靜止放平 (陀螺零點 + Roll/Pitch 歸零) */
   imu.calibrate(GYRO_CAL_SAMPLES);
   /* 等姿態初始化 (以加速度計為準), 再以目前姿態作為 Roll/Pitch 零點 */
@@ -502,7 +564,7 @@ void setup() {
   webSetup();
 
   lastCtrlUs = micros();
-  lastCmdMs  = millis();
+  lastControlMs = millis();
   lastTelMs  = millis();
 
   linkSendLine("{\"evt\":\"ready\",\"fw\":\"" FW_NAME "\",\"ver\":\"" FW_VERSION "\"}");

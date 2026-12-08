@@ -14,8 +14,10 @@
 
 struct HwState {
   int     rawT, rawY, rawP, rawR, rawVrc1;
-  float   roll, pitch, yaw;   /* deg/s */
-  long    thr;                /* us */
+  float   roll, pitch, yaw;   /* 校正/反向後原始搖桿量 (deg/s) */
+  long    thr;                /* 校正後原始油門 (us) */
+  float   rollCmd, pitchCmd, yawCmd;  /* ArduPilot 風格整形後設定點 */
+  long    thrCmd;             /* 油門曲線後輸出 (us) */
   bool    sw1, sw2, sw3, sw4; /* true = ON (LOW) */
   uint8_t vrc1Id;             /* 0~255 */
   uint8_t vrc1Zone;           /* 0~3 */
@@ -193,13 +195,13 @@ static inline bool inputHandleCmd(const String& msg) {
   const char* cmd = doc["cmd"] | "";
   if (!strcmp(cmd, "setpoints")) {
     if (gSet.calValid && gSet.ctrlSource == CTRL_HARDWARE) return false;
-    gSoftRoll  = doc["roll"]  | gSoftRoll;
-    gSoftPitch = doc["pitch"] | gSoftPitch;
-    gSoftYaw   = doc["yaw"]   | gSoftYaw;
+    gSoftRoll  = constrain((float)(doc["roll"]  | gSoftRoll),  -STICK_RANGE, STICK_RANGE);
+    gSoftPitch = constrain((float)(doc["pitch"] | gSoftPitch), -STICK_RANGE, STICK_RANGE);
+    gSoftYaw   = constrain((float)(doc["yaw"]   | gSoftYaw),   -STICK_RANGE, STICK_RANGE);
     gSoftMs = millis();
   } else if (!strcmp(cmd, "throttle")) {
     if (gSet.calValid && gSet.ctrlSource == CTRL_HARDWARE) return false;
-    gSoftThr = doc["value"] | gSoftThr;
+    gSoftThr = constrain((long)(doc["value"] | gSoftThr), (long)THR_MIN_US, (long)THR_MAX_US);
     gSoftMs = millis();
   }
   return true;
@@ -212,6 +214,72 @@ static inline const char* inputSourceCode(uint8_t s) {
 
 static inline const char* inputSourceName(uint8_t s) {
   return s == CTRL_HARDWARE ? "硬體" : (s == CTRL_SOFTWARE ? "軟體" : "自動");
+}
+
+/* =============================================================
+ * ArduPilot 風格搖桿整形 (參考 AP_Math input_expo / throttle_curve)
+ * -------------------------------------------------------------
+ * 端點保持不變, 只改變中央附近的解析度; 因此內八/外八手勢仍以
+ * gHw.roll/pitch/yaw 的原始滿刻度值判斷, 不受 expo 影響。
+ * ============================================================= */
+static inline float inputExpo(float x, float expo) {
+  x = constrain(x, -1.0f, 1.0f);
+  if (expo < 0.95f) return (1.0f - expo) * x / (1.0f - expo * fabsf(x));
+  return x;
+}
+
+static inline float expoCurve(float alpha, float x) {
+  return (1.0f - alpha) * x + alpha * x * x * x;
+}
+
+static inline float linearInterp(float outLo, float outHi, float x,
+                                 float inLo, float inHi) {
+  const float p = (x - inLo) / (inHi - inLo);
+  return outLo + p * (outHi - outLo);
+}
+
+/* 與 AP_Math throttle_curve() 相同的曲線:
+ * thr_mid = 搖桿中點輸出 (0~1), alpha = 曲率, thr_in = 0~1 */
+static inline float throttleCurve(float thrMid, float alpha, float thrIn) {
+  float alpha2 = alpha + 1.25f * (1.0f - alpha) * (0.5f - thrMid) / 0.5f;
+  alpha2 = constrain(alpha2, 0.0f, 1.0f);
+  if (thrIn < 0.5f) {
+    const float t = linearInterp(-1.0f, 0.0f, thrIn, 0.0f, 0.5f);
+    return linearInterp(0.0f, thrMid, expoCurve(alpha, t), -1.0f, 0.0f);
+  }
+  const float t = linearInterp(0.0f, 1.0f, thrIn, 0.5f, 1.0f);
+  return linearInterp(thrMid, 1.0f, expoCurve(alpha2, t), 0.0f, 1.0f);
+}
+
+/* 由原始搖桿量計算真正送出的設定點 */
+static inline void pilotShapeUpdate() {
+  const float nr = inputExpo(gHw.roll  / STICK_RANGE, PILOT_RP_EXPO);
+  const float np = inputExpo(gHw.pitch / STICK_RANGE, PILOT_RP_EXPO);
+  const float ny = inputExpo(gHw.yaw   / STICK_RANGE, PILOT_Y_EXPO);
+
+  gHw.rollCmd  = nr * PILOT_RP_RATE;
+  gHw.pitchCmd = np * PILOT_RP_RATE;
+
+  /* yaw 設定點一階低通 (PILOT_Y_RATE_TC), 對應 ArduPilot 的 yaw 輸入平滑。 */
+  static uint32_t lastMs = 0;
+  static float yawFiltered = 0.0f;
+  const uint32_t now = millis();
+  float dt = lastMs ? (now - lastMs) * 0.001f : 0.0f;
+  lastMs = now;
+  if (dt > 0.2f) dt = 0.2f;
+  const float yawTarget = ny * PILOT_Y_RATE;
+  if (PILOT_Y_RATE_TC > 0.0f && dt > 0.0f) {
+    yawFiltered += (dt / (dt + PILOT_Y_RATE_TC)) * (yawTarget - yawFiltered);
+  } else {
+    yawFiltered = yawTarget;
+  }
+  gHw.yawCmd = yawFiltered;
+
+  /* 油門曲線: 1000~2000us -> 0~1 -> 曲線 -> 1000~2000us */
+  float t = (gHw.thr - THR_MIN_US) / (float)(THR_MAX_US - THR_MIN_US);
+  t = constrain(t, 0.0f, 1.0f);
+  t = throttleCurve(PILOT_THR_MID, PILOT_THR_EXPO, t);
+  gHw.thrCmd = (long)lroundf(THR_MIN_US + t * (THR_MAX_US - THR_MIN_US));
 }
 
 /* ---------- 主讀取: 更新 gHw 與目前有效控制值 ---------- */
@@ -248,6 +316,9 @@ static inline void inputRead() {
   gHw.yaw = -gHw.yaw;
 #endif
 
+  /* 依 ArduPilot 風格計算實際送出的設定點 (expo / 曲線 / yaw 平滑) */
+  pilotShapeUpdate();
+
   gHw.sw1 = (digitalRead(PIN_SW1) == LOW);
   gHw.sw2 = (digitalRead(PIN_SW2) == LOW);
   gHw.sw3 = (digitalRead(PIN_SW3) == LOW);
@@ -280,9 +351,9 @@ static inline bool inputHardwareActive() {
   return gSet.calValid && gCtrlActive == CTRL_HARDWARE;
 }
 
-static inline float inputRoll()  { return gCtrlActive == CTRL_SOFTWARE ? gSoftRoll  : gHw.roll; }
-static inline float inputPitch() { return gCtrlActive == CTRL_SOFTWARE ? gSoftPitch : gHw.pitch; }
-static inline float inputYaw()   { return gCtrlActive == CTRL_SOFTWARE ? gSoftYaw   : gHw.yaw; }
-static inline long  inputThr()   { return gCtrlActive == CTRL_SOFTWARE ? gSoftThr   : gHw.thr; }
+static inline float inputRoll()  { return gCtrlActive == CTRL_SOFTWARE ? gSoftRoll  : gHw.rollCmd; }
+static inline float inputPitch() { return gCtrlActive == CTRL_SOFTWARE ? gSoftPitch : gHw.pitchCmd; }
+static inline float inputYaw()   { return gCtrlActive == CTRL_SOFTWARE ? gSoftYaw   : gHw.yawCmd; }
+static inline long  inputThr()   { return gCtrlActive == CTRL_SOFTWARE ? gSoftThr   : gHw.thrCmd; }
 
 #endif

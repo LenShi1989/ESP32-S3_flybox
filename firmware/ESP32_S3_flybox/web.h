@@ -238,14 +238,40 @@ static void otaDone(AsyncWebServerRequest* r, int kind) {
   gRebootAt = millis() + 1500;
 }
 
+/* SPIFFS 沒有網頁檔時的臨時頁面 (例如只燒了 firmware.bin, 還沒上傳 spiffs.bin)。
+ * 讓 Web 伺服器 / OTA / API 仍可用, 不會整個連不上。 */
+static void sendSpiffsMissingPage(AsyncWebServerRequest* r) {
+  r->send(200, "text/html; charset=utf-8",
+    "<!doctype html><html><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>ESP32-S3 Flybox</title></head>"
+    "<body style=\"font-family:sans-serif;max-width:640px;margin:2em auto;padding:0 1em\">"
+    "<h2>SPIFFS 網頁檔未上傳</h2>"
+    "<p>飛控韌體正常, 但 SPIFFS 分割區內沒有 <code>index.html</code>。</p>"
+    "<p>請用 USB 重新上傳網頁檔映像:</p>"
+    "<ol><li>執行 <code>tools\\spiffs.bat -Flybox</code></li>"
+    "<li>Arduino IDE：Tools → ESP32 Sketch Data Upload；"
+    "或使用 <code>arduino-cli uploadfs</code></li></ol>"
+    "<p>API 仍可使用: <a href=\"/api/status\">/api/status</a></p>"
+    "</body></html>");
+}
+
 /* ================= 設定精靈 / 路由 ================= */
 static void webSetup() {
-  if (!SPIFFS.begin(false)) {
-    Serial.println("[SPIFFS] 掛載失敗");
-    return;
+  /* 掛載失敗最常見的原因是「只燒了 firmware.bin, 沒上傳 spiffs.bin」,
+   * 或分割區被整片清除。先嘗試格式化空白分割區; 即使最後仍失敗,
+   * 也要繼續啟動 mDNS / Web 伺服器, 否則連 OTA 都無法救援。 */
+  bool spiffsOk = SPIFFS.begin(false);
+  if (!spiffsOk) {
+    Serial.println("[SPIFFS] 掛載失敗, 嘗試格式化...");
+    spiffsOk = SPIFFS.begin(true);
   }
-  Serial.printf("[SPIFFS] 總計 %u bytes, 已用 %u bytes\n",
-                (unsigned)SPIFFS.totalBytes(), (unsigned)SPIFFS.usedBytes());
+  if (spiffsOk) {
+    Serial.printf("[SPIFFS] 總計 %u bytes, 已用 %u bytes\n",
+                  (unsigned)SPIFFS.totalBytes(), (unsigned)SPIFFS.usedBytes());
+  } else {
+    Serial.println("[SPIFFS] 掛載失敗, 仍啟動 Web/OTA (無網頁檔)");
+  }
 
   if (MDNS.begin(MDNS_HOST)) {
     Serial.printf("[mDNS] 啟動: http://%s.local/\n", MDNS_HOST);
@@ -383,7 +409,14 @@ static void webSetup() {
        size_t len, bool final) { otaChunk(r, 2, name, index, data, len, final); });
 
   /* ---- 靜態檔案 (SPIFFS) ---- */
-  server.serveStatic("/", SPIFFS, "/").setDefaultFile("index.html").setCacheControl("no-store");
+  const bool hasIndex = spiffsOk && SPIFFS.exists("/index.html");
+  if (hasIndex) {
+    server.serveStatic("/", SPIFFS, "/").setDefaultFile("index.html").setCacheControl("no-store");
+  } else {
+    /* 沒有網頁檔時給人看的提示頁; /api/* 與 OTA 端點仍然可用。 */
+    server.on("/", HTTP_GET, sendSpiffsMissingPage);
+    server.on("/index.html", HTTP_GET, sendSpiffsMissingPage);
+  }
 
   server.onNotFound([](AsyncWebServerRequest* r) {
     if (r->method() == HTTP_OPTIONS) { r->send(204); return; }

@@ -4,7 +4,7 @@
 #include <Arduino.h>
 
 #define FW_NAME    "ESP32-S3 Flybox"
-#define FW_VERSION "2.4.0"
+#define FW_VERSION "2.5.0"
 
 /* =============================================================
  * ESP32-S3 飛控板 (M5Stack AtomS3R-Ext) 設定
@@ -97,7 +97,10 @@
 #define CTRL_HZ        100      /* PID / 混控 / PWM 更新頻率 */
 #define CTRL_PERIOD_US (1000000UL / CTRL_HZ)
 #define CTRL_MAX_DT    0.05f    /* 單次迴圈最大 dt, 避免排程延遲造成積分爆衝 */
-#define FAILSAFE_MS    2000     /* 超過此時間沒收到命令即自動上鎖 */
+#define FAILSAFE_MS    2000     /* 超過此時間沒收到「控制命令」即自動上鎖 */
+/* 解鎖前油門必須低於 ESC_MIN + 此值 (us)。對應 ArduPilot 的
+ * 「油門過高不可解鎖」檢查, 避免一解鎖就起飛。 */
+#define ARM_THROTTLE_US 30
 
 /* ---------- 翻機保護 (IMU 上下翻轉) ----------
  * 解鎖中 IMU 偵測到機體上下翻轉 (翻機 / 倒飛) 時, 立即上鎖並停止所有馬達,
@@ -214,18 +217,37 @@
 #define GYRO_KALMAN_P_INIT 1.0f
 #define GYRO_LPF           0.6f   /* 僅 GYRO_KALMAN_ENABLE=0 時使用 */
 
-/* ---------- PID 預設 (與 kkbox / 遙控器預設值一致) ---------- */
+/* ---------- PID 預設 (ArduPilot AC_PID 風格) ----------
+ * 基礎 P/I/D 仍與遙控器預設值一致; 以下新增欄位對應 ArduPilot 參數:
+ *   PID_FILT_D_HZ : D 項一階低通 (ATC_RAT_*_FLTD, 預設 20Hz)
+ *   PID_FILT_T_HZ : 目標低通, 0=停用 (ATC_RAT_*_FLTT, 設 20 會增加延遲)
+ *   PID_FILT_E_HZ : 誤差低通, 0=停用 (ATC_RAT_*_FLTE)
+ *   PID_*_KFF     : 目標前饋 (ATC_RAT_*_FF)
+ *   PID_*_KDFF    : 目標微分前饋; 設成 KD 等同 D 作用於誤差
+ *   PID_PD_LIMIT  : P+D 總量上限 (us), 0=停用 (ATC_RAT_*_PDMX)
+ * 積分項在混控飽和或搖桿離開中央時只允許縮小, 對應 AC_PID::update_i()。
+ */
 #define PID_OUT_LIMIT 100.0f  /* 每軸修正量上限 (us) */
 #define PID_I_LIMIT   50.0f
+#define PID_FILT_T_HZ 0.0f
+#define PID_FILT_E_HZ 0.0f
+#define PID_FILT_D_HZ 20.0f
+#define PID_PD_LIMIT  0.0f
 #define PID_ROLL_KP   3.0f
 #define PID_ROLL_KI   0.08f   /* 自動配平 (auto-trim) */
 #define PID_ROLL_KD   8.0f
+#define PID_ROLL_KFF  0.0f
+#define PID_ROLL_KDFF 0.0f
 #define PID_PITCH_KP  3.0f
 #define PID_PITCH_KI  0.08f   /* 自動配平 (auto-trim) */
 #define PID_PITCH_KD  8.0f
+#define PID_PITCH_KFF 0.0f
+#define PID_PITCH_KDFF 0.0f
 #define PID_YAW_KP    4.0f
 #define PID_YAW_KI    0.5f
 #define PID_YAW_KD    0.0f
+#define PID_YAW_KFF   0.0f
+#define PID_YAW_KDFF  0.0f
 
 /* ---------- 自動配平 (auto-trim) ----------
  * roll/pitch 的積分項只在搖桿置中時累積, 依陀螺殘餘轉速緩慢學習配平量,

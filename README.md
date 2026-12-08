@@ -40,7 +40,7 @@ ESP32 D1 mini 遙控器 ──2.4G WiFi/WebSocket──> WT32-ETH01 接收機
 │   │   ├── ESP32_S3_flybox.ino        # 主程式：控制迴路、命令解析、遙測、Web 伺服器
 │   │   ├── config.h                   # 腳位、PID、ESC、濾波、Web 等所有設定
 │   │   ├── imu.h                      # BMI270/BMM150 讀取、零點校正、濾波、姿態融合
-│   │   ├── pid.h                      # PID (微分作用於量測值、積分限幅)
+│   │   ├── pid.h                      # ArduPilot 風格 rate PID (前饋/濾波/抗飽和)
 │   │   ├── mixer.h                    # Quad-X / X8 同軸混控
 │   │   ├── motors.h                   # 8 通道 ESC 輸出 (ESP32Servo 庫)
 │   │   ├── link.h                     # UART1 單行 JSON 收發
@@ -83,9 +83,26 @@ ESP32 D1 mini 遙控器 ──2.4G WiFi/WebSocket──> WT32-ETH01 接收機
 
 | 韌體   | 目錄                            | `FW_VERSION` |
 | ------ | ------------------------------- | ------------ |
-| 飛控板 | `firmware/ESP32_S3_flybox/`     | `2.4.0`      |
-| 接收機 | `firmware/WT32_ETH01_receiver/` | `2.4.0`      |
-| 遙控器 | `firmware/ESP32_D1_mini_rc/`    | `2.4.0`      |
+| 飛控板 | `firmware/ESP32_S3_flybox/`     | `2.5.0`      |
+| 接收機 | `firmware/WT32_ETH01_receiver/` | `2.5.0`      |
+| 遙控器 | `firmware/ESP32_D1_mini_rc/`    | `2.5.0`      |
+
+### v2.5.0 重點（ArduPilot 風格控制）
+
+以 `ref/ardupilot-master` 為參考，三塊板子的控制邏輯同步升級；**既有的單行 JSON
+協定與腳位不變**，舊遙控器/網頁仍可運作：
+
+- **飛控 PID（`pid.h`）**：改為 ArduPilot `AC_PID` 風格，新增目標前饋 `kff`、目標微分
+  前饋 `kdff`、目標/誤差/D 項低通、P+D 總量限制；積分在輸出受限時只允許往減少誤差的
+  方向變化（shrink-not-grow），並保留原本 `setTunings(kp,ki,kd)` 介面。
+- **混控（`mixer.h`）**：改為 `AP_MotorsMatrix` 風格的可飽和混控，先限制 yaw 行程，
+  再把 roll/pitch 等比縮小，避免輸出硬切；遙測新增 `sat` 表示混控是否飽和。
+- **飛控 failsafe / 解鎖**：只有飛行控制命令會延長 failsafe 計時；解鎖前檢查 IMU、
+  機體未倒置與油門在最低點（`ARM_THROTTLE_US`）。
+- **遙控器搖桿整形（`input.h`）**：新增 `input_expo`、油門曲線與 yaw 設定點平滑，
+  對應 ArduPilot 的 `ACRO_RP_EXPO` / `PILOT_THR_MID` / `PILOT_Y_RATE_TC`。
+- **接收機**：`/api/status` 新增 `ctrl` 物件（`count` / `age` / `stale` / `client`），
+  監看遙控器→飛控的控制命令，不改變原本的直通轉送。
 
 ### v2.4.0 重點
 
@@ -192,13 +209,13 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 | 命令      | 範例                                                  | 說明                                    |
 | --------- | ----------------------------------------------------- | --------------------------------------- |
 | ping      | `{"cmd":"ping"}`                                      | 連線測試                                |
-| arm       | `{"cmd":"arm"}`                                       | 解鎖（油門歸 1000us，IMU 無回應時拒絕） |
-| disarm    | `{"cmd":"disarm"}`                                    | 上鎖                                    |
+| arm       | `{"cmd":"arm"}`                                       | 解鎖（IMU 正常、機體未倒置、油門低於 `ESC_MIN+ARM_THROTTLE_US` 才允許） |
+| disarm    | `{"cmd":"disarm"}`                                    | 上鎖（油門歸 `ESC_MIN`、清除積分與設定點） |
 | throttle  | `{"cmd":"throttle","value":1500}`                     | 油門 1000~2000us                        |
 | setpoints | `{"cmd":"setpoints","roll":0,"pitch":0,"yaw":0}`      | 角速度設定點 (deg/s)，方向見「搖桿方向對應」 |
 | hold      | `{"cmd":"hold","on":1}`                               | 定高（保持當前油門）                    |
 | motors    | `{"cmd":"motors","count":8}`                          | 切換 4 / 8 槳                           |
-| pid       | `{"cmd":"pid","axis":"roll","kp":3,"ki":0.08,"kd":8}` | 線上調 PID                              |
+| pid       | `{"cmd":"pid","axis":"roll","kp":3,"ki":0.08,"kd":8}` | 線上調 PID；可另帶 `ff` / `dff` / `fltt` / `flte` / `fltd` / `pdmax` |
 | motmin    | `{"cmd":"motmin","index":1,"value":1050}`             | 最低啟動 PWM（index 0=全部，存 NVS）    |
 | nopid     | `{"cmd":"nopid","on":1}`                              | ESC 行程校正：略過 PID                  |
 | mode      | `{"cmd":"mode","mode":"manual"}`                      | 控制模式：`auto`（PID+濾波+配平）/ `manual`（無 PID 平衡） |
@@ -213,11 +230,11 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 
 ```
 {"ack":"arm"}
-{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.4.0"}
+{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.5.0"}
 {"evt":"failsafe"}
 {"evt":"flip"}
 {"err":"bad cmd"}
-{"t":12345,"armed":1,"mcount":4,"hold":0,"magok":1,"flip":0,
+{"t":12345,"armed":1,"mcount":4,"hold":0,"magok":1,"flip":0,"sat":0,
  "gyro":{"roll":0,"pitch":0,"yaw":0},
  "att":{"roll":0,"pitch":0,"yaw":90},
  "acc":{"x":0,"y":0,"z":1000},
@@ -227,6 +244,7 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 
 - 遙測欄位：`gyro` 為 deg/s；`att` 為度 (yaw 0~360)；`acc` 為 mg；`mag` 為 0.1µT；
   `magok` 表示 BMM150 是否有效；`flip` 表示 IMU 是否偵測到上下翻轉；
+  `sat` 表示混控是否飽和（1 = roll/pitch 或 yaw 被行程限制）；
   `mode` 為 0=手動控制 / 1=自動控制。
 - 方向慣例：`set`（設定點）用控制正向：roll+ = 右傾、pitch+ = 機頭下壓、
   yaw+ = 機頭左轉；`gyro` / `att` 用 IMU 正向：roll+ = 右傾、pitch+ = 抬頭、
@@ -241,7 +259,9 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
   時間到再送 `{"evt":"magcal","sensor":"bmm150","ok":1}`；校正值存於 NVS，重開機仍保留。
   若 `ok` 為 0 表示旋轉幅度不足，會保留舊校正值。
 - 遙測預設每 200ms 一筆（115200 下約 350 bytes/筆，仍有大量餘裕）。
-- 超過 `FAILSAFE_MS`（2000ms）沒收到任何命令會自動上鎖並送出 `failsafe`。
+- 超過 `FAILSAFE_MS`（2000ms）沒收到**飛行控制命令**（`setpoints`、`throttle`、`arm`、
+  `disarm`、`hold`、`mode`、`nopid`、`motors`）會自動上鎖並送出 `failsafe`；
+  `ping`、`pid`、`status`、`telemetry` 等設定命令不會延長飛行許可。
 - **翻機保護**：解鎖中 IMU 偵測到機體上下翻轉（加速度計 Z 軸低於 `-FLIP_ACC_UP_G`，
   即平放 +1g、倒置 -1g；或重力傾角超過 `FLIP_ANGLE_DEG`，且持續 `FLIP_CONFIRM_MS`）時，
   立即上鎖、所有馬達降到 `ESC_MIN` 並送出 `{"evt":"flip"}`。
@@ -383,6 +403,10 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 - 常用 API：`/api/status`、`/api/telemetry`、`/api/sensors`（GPS 與雷射原始資料）、
   `/api/id`、`/api/command`（POST 單行 JSON 轉送飛控）、
   `/api/ota/firmware`、`/api/ota/spiffs`（POST `firmware.bin` / `spiffs.bin`，需登入）
+- `/api/status` 另含 `ctrl` 物件，監看遙控器/網頁送到飛控的控制命令：
+  `count`（累計筆數）、`age`（距最後一筆的 ms）、`stale`（超過
+  `LINK_CTRL_TIMEOUT_MS` 未收到 = 1）、`client`（WebSocket client id，0 = HTTP API）。
+  接收機只回報不主動上鎖，實際 failsafe 仍由飛控在 `FAILSAFE_MS` 後執行。
 
 ### OTA 更新（韌體 / 網頁檔）
 
@@ -442,6 +466,9 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 - **未校正搖桿的行程對應**：Pitch/Roll 在尚未做搖桿校正時，以開機讀值為中心、
   依實際推過的行程換算；推過 `AUTO_SPAN_MIN`（200 counts）就採用實際值，推到機械端點
   即為滿刻度，回中必定為 0。若搖桿行程明顯不對稱，還是做一次完整校正最準。
+- **搖桿整形**：硬體搖桿送出的設定點會先做 ArduPilot 風格 expo（`PILOT_RP_EXPO`
+  預設 0.3、`PILOT_Y_EXPO` 預設 0）與油門曲線（`PILOT_THR_MID` / `PILOT_THR_EXPO`），
+  yaw 另做 `PILOT_Y_RATE_TC` 一階平滑；端點與方向不變，內外八手勢仍用原始搖桿值判斷。
 - 另有硬體遙控（四軸搖桿 ADC1 + SW1~SW4 + VRC1 旋鈕）、SSD1306 OLED 4 頁顯示、
   ESC 行程校正（`nopid`）與 OTA。
 
@@ -491,7 +518,15 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 - 控制迴路 `CTRL_HZ = 100`，與舊 ATmega168 飛控相同，既有 PID 預設值可直接沿用。
 - PID 預設：roll/pitch `3.0 / 0.08 / 8.0`、yaw `4.0 / 0.5 / 0.0`；
   輸出限幅 100us、積分限幅 50us。
-- roll/pitch 的 KI 兼作自動配平：搖桿置中（< 10 deg/s）才累積積分。
+- PID 為 ArduPilot `AC_PID` 風格（`pid.h`）：`PID_FILT_D_HZ`（D 低通，預設 20Hz）、
+  `PID_FILT_T_HZ` / `PID_FILT_E_HZ`（目標/誤差低通，0=停用）、`PID_*_KFF` /
+  `PID_*_KDFF`（前饋）、`PID_PD_LIMIT`（P+D 上限）。可用 `pid` 命令的
+  `ff` / `dff` / `fltt` / `flte` / `fltd` / `pdmax` 欄位線上調整。
+- 積分抗飽和：混控飽和或 roll/pitch 搖桿離開中央時，積分只允許往減少誤差的方向變化
+  （shrink-not-grow）；解鎖、上鎖、切換模式與 failsafe 都會清除積分與設定點。
+- roll/pitch 的 KI 兼作自動配平：搖桿置中（< 10 deg/s）且混控未飽和才累積積分。
+- 混控為 `AP_MotorsMatrix` 風格：先限制 yaw 行程，再將 roll/pitch 等比縮小以塞進
+  `ESC_MIN~ESC_MAX`，不再硬切；遙測的 `sat` 為 1 表示本輪有飽和。
 - 陀螺濾波預設為卡爾曼（Q=2.0 / R=2.0），可改用一階低通 `GYRO_LPF`。
 - 機體軸向對應在 `config.h` 的 `IMU_GYRO_*_AXIS` / `_SIGN` 與 `IMU_ACC_*`。
   M5Unified 校正後的板載座標為 **+X = 機頭 (USB Type-C)、+Y = 左舷、+Z = 朝上**，
@@ -566,3 +601,29 @@ mDNS 依賴用戶端的解析器，先確認是同一個區網，並改用 IP（
 - 名稱不同：遙控器是 `flybox-rc.local`，接收機是 `flybox-receiver.local`。
 - 少數系統（舊版 Windows、部分 Android 瀏覽器）不支援 `.local` 解析，
   請直接使用 IP。
+
+### 連得上 `Flybox-XXXX`，但 `http://192.168.4.1/`、`http://flybox.local/` 打不開
+
+先看飛控序列埠 115200 的開機訊息：
+
+- 正常依序會看到 `[SPIFFS] 總計 … bytes, 已用 … bytes`、
+  `[mDNS] 啟動: http://flybox.local/`、`[Web] 伺服器啟動, port 80`。
+- 只有 `[SPIFFS] 掛載失敗`、沒有 `[Web]`：代表 **SPIFFS 內沒有網頁檔**，
+  常見原因是只燒了 `firmware.bin`，還沒上傳 `spiffs.bin`。v2.5.0 以前
+  SPIFFS 掛載失敗會直接跳過 Web 啟動，瀏覽器就會顯示「無法連上這個網站」。
+  用 USB 補上網頁檔即可：
+
+```powershell
+tools\spiffs.bat -Flybox
+# 產生 firmware\ESP32_S3_flybox\build\spiffs.bin 後，用 Arduino IDE 的
+# Tools → ESP32 Sketch Data Upload，或 esptool 寫入（offset 見 partitions.csv）：
+& "$env:LOCALAPPDATA\Arduino15\packages\esp32\tools\esptool_py\5.3.1\esptool.exe" `
+    --chip esp32s3 -p COM3 write-flash 0x410000 firmware\ESP32_S3_flybox\build\spiffs.bin
+```
+
+- v2.5.0 起，即使 SPIFFS 掛載失敗也會啟動 mDNS / Web / OTA；首頁會顯示
+  「SPIFFS 網頁檔未上傳」的提示頁，也可用 `/api/status` 確認板子活著。
+- 若連 `[Web] 伺服器啟動` 都沒有，確認序號埠是否還停在開機階段
+  （ESC 行程校正約 2 秒，完成後才啟動 Web），或換一條供電正常的 USB 線。
+- `192.168.4.1` 是 SoftAP 固定 IP；若附近有兩塊同前綴 `Flybox-XXXX` 的板子，
+  先確認電腦連到的是這一塊。

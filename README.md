@@ -83,9 +83,15 @@ ESP32 D1 mini 遙控器 ──2.4G WiFi/WebSocket──> WT32-ETH01 接收機
 
 | 韌體   | 目錄                            | `FW_VERSION` |
 | ------ | ------------------------------- | ------------ |
-| 飛控板 | `firmware/ESP32_S3_flybox/`     | `2.4.1`      |
-| 接收機 | `firmware/WT32_ETH01_receiver/` | `2.4.1`      |
-| 遙控器 | `firmware/ESP32_D1_mini_rc/`    | `2.4.1`      |
+| 飛控板 | `firmware/ESP32_S3_flybox/`     | `2.4.2`      |
+| 接收機 | `firmware/WT32_ETH01_receiver/` | `2.4.2`      |
+| 遙控器 | `firmware/ESP32_D1_mini_rc/`    | `2.4.2`      |
+
+### v2.4.2 重點
+
+- 三支固件版號同步升到 `2.4.2`；程式行為與 2.4.1 相同，只是版號與文件同步。
+- 沿用 2.4.1 的 BMI270 軸向定義（pitch+ = 機頭向下、roll+ = 機身右側向下、
+  yaw+ = 由上往下看順時針）；若尚未重做姿態歸零與搖桿校正，請先完成再上機。
 
 ### v2.4.1 重點
 
@@ -221,7 +227,7 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 
 ```
 {"ack":"arm"}
-{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.4.1"}
+{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.4.2"}
 {"evt":"failsafe"}
 {"evt":"flip"}
 {"err":"bad cmd"}

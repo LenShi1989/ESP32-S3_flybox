@@ -1,7 +1,7 @@
 /*
  * ESP32-S3 飛控板 (M5Stack AtomS3R-Ext) 韌體
  * ---------------------------------------------------------------
- * 版本 (Version): 2.4.0        (見 config.h 的 FW_VERSION)
+ * 版本 (Version): 2.4.1        (見 config.h 的 FW_VERSION)
  * 名稱 (Name):    ESP32-S3 Flybox
  * ---------------------------------------------------------------
  * - Arduino IDE 1.8.19 / ESP32 core 2.x 或 3.x
@@ -173,15 +173,15 @@ static void controlStep(float dt) {
      * 座標慣例: 混控 (mixer.h) 與搖桿設定點的正向是
      *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉;
      * IMU 陀螺的正向則是
-     *   roll+ = 右傾, pitch+ = 機頭抬起, yaw+ = 機頭右轉。
-     * pitch / yaw 的混控正向與陀螺正向相反, 因此量測值取負號,
-     * 讓 PID 的「設定點 - 量測值」在混控座標中計算; 否則設定點
-     * 為正時迴路會變成正回饋而發散。 */
+     *   roll+ = 右側向下, pitch+ = 機頭向下, yaw+ = 順時針 (機頭向右)。
+     * roll / pitch 與混控正向相同, 只有 yaw 相反, 因此僅 yaw 的
+     * 量測值取負號, 讓 PID 的「設定點 - 量測值」在混控座標中計算;
+     * 否則 yaw 設定點為正時迴路會變成正回饋而發散。 */
     bool centered = setRoll  < TRIM_DEADBAND && setRoll  > -TRIM_DEADBAND &&
                     setPitch < TRIM_DEADBAND && setPitch > -TRIM_DEADBAND;
-    rOut = pidRoll.update(setRoll,   gyroNow.roll,   dt, centered);
-    pOut = pidPitch.update(setPitch, -gyroNow.pitch, dt, centered);
-    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,   dt);
+    rOut = pidRoll.update(setRoll,   gyroNow.roll, dt, centered);
+    pOut = pidPitch.update(setPitch, gyroNow.pitch, dt, centered);
+    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,  dt);
   } else {
     pidRoll.reset();
     pidPitch.reset();

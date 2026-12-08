@@ -290,7 +290,11 @@ void loop() {
     prevSw3 = gHw.sw3;
     prevSw4 = gHw.sw4;
 
-    if (inputHardwareActive()) {
+    /* 持續送出目前控制來源的設定點。
+     * v2.5.0 起飛控 failsafe 只認控制命令 (ping 不會延長飛行許可),
+     * 因此軟體模式即使網頁搖桿靜止也要送目前值, 硬體模式則持續送
+     * 搖桿值; 否則解鎖後 2 秒內沒有控制命令就會被自動上鎖。 */
+    if (inputStreamActive()) {
       char b[112];
       snprintf(b, sizeof b,
                "{\"cmd\":\"setpoints\",\"roll\":%.0f,\"pitch\":%.0f,\"yaw\":%.0f}",

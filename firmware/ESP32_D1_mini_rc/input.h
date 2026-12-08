@@ -346,9 +346,13 @@ static inline void inputRead() {
   }
 }
 
-/* 目前應由韌體送出的硬體命令 (軟體模式或尚未校正時不送) */
-static inline bool inputHardwareActive() {
-  return gSet.calValid && gCtrlActive == CTRL_HARDWARE;
+/* 是否要持續送出控制命令 (setpoints / throttle)。
+ * 軟體模式: 即使網頁搖桿靜止, 也送目前(置中/最低油門)的軟體值,
+ *           讓飛控的 failsafe 計時器保持有效。
+ * 硬體模式: 必須已校正, 否則不送, 避免未校正的搖桿值被當成控制命令。 */
+static inline bool inputStreamActive() {
+  return gCtrlActive == CTRL_SOFTWARE ||
+         (gSet.calValid && gCtrlActive == CTRL_HARDWARE);
 }
 
 static inline float inputRoll()  { return gCtrlActive == CTRL_SOFTWARE ? gSoftRoll  : gHw.rollCmd; }

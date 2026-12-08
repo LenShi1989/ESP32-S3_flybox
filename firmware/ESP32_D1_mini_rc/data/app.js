@@ -478,6 +478,16 @@ $('pid-save').addEventListener('click', async () => {
 });
 
 /* ---------- 硬體遙控 ---------- */
+/* 控制來源下拉選單: 使用者正在選擇或剛互動時, 不要被 1 秒一次
+ * 的 loadHw() 輪詢蓋回舊值 (否則選單會「跳回去」)。 */
+let srcSelHoldUntil = 0;
+const srcSel = $('hw-source');
+if (srcSel) {
+  const holdSrc = () => { srcSelHoldUntil = Date.now() + 8000; };
+  srcSel.addEventListener('pointerdown', holdSrc);
+  srcSel.addEventListener('focus', holdSrc);
+  srcSel.addEventListener('keydown', holdSrc);
+}
 async function loadHw() {
   let h; try { h = await api('/api/hardware'); } catch (e) { return; }
   $('hw-raw-t').textContent = h.raw.t; $('hw-out-t').textContent = h.out.thr + ' us';
@@ -491,7 +501,9 @@ async function loadHw() {
   $('hw-s3').textContent = h.sw.s3 ? 'ON' : 'OFF';
   $('hw-s4').textContent = h.sw.s4 ? 'ON' : 'OFF';
   if (h.fly !== undefined && document.activeElement !== $('hw-fly')) $('hw-fly').value = h.fly;
-  $('hw-source').value = String(h.source);
+  if (srcSel && document.activeElement !== srcSel && Date.now() > srcSelHoldUntil) {
+    srcSel.value = String(h.source);
+  }
   const cal = h.cal || {};
   $('hw-cal-state').textContent = (cal.valid ? '已校正' : '未校正') + (cal.active ? '（校正中…）' : '');
   $('hw-cal-tmin').textContent = cal.tmin; $('hw-cal-tmax').textContent = cal.tmax;
@@ -509,6 +521,7 @@ $('hw-id-save').addEventListener('click', async () => {
 $('hw-source-save').addEventListener('click', async () => {
   try {
     await api('/api/control', { method: 'POST', body: { source: $('hw-source').value } });
+    srcSelHoldUntil = 0;   /* 套用後立即讓輪詢顯示新值 */
     toast('控制來源已套用'); loadHw(); loadStatus();
   } catch (e) { toast('套用失敗: ' + e.message, 'err'); }
 });
@@ -619,11 +632,9 @@ setInterval(() => {
   dirty = false;
 }, 50);
 
-/* 解鎖中每 500ms 送 ping 保活: KK 板 2 秒無命令即 failsafe 上鎖,
- * 否則搖桿靜止時 (無 input 事件) 會被誤判失聯而斷馬達 */
-setInterval(() => {
-  if (armedNow) sendCmd({ cmd: 'ping' });
-}, 500);
+/* 飛控 v2.5.0 起 failsafe 只認控制命令, 而遙控器韌體會以 20Hz 持續
+ * 送出 setpoints/throttle (軟體模式亦然), 因此這裡不需要再靠 ping
+ * 保活; 送 ping 反而會讓接收機的 ctrl 監看誤判為有控制命令。 */
 
 /* ---------- 馬達校正 (ESC 行程校正) ---------- */
 function loadEsc() {

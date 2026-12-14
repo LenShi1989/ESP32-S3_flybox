@@ -103,6 +103,22 @@ ESP32 D1 mini 遙控器 ──2.4G WiFi/WebSocket──> WT32-ETH01 接收機
   對應 ArduPilot 的 `ACRO_RP_EXPO` / `PILOT_THR_MID` / `PILOT_Y_RATE_TC`。
 - **接收機**：`/api/status` 新增 `ctrl` 物件（`count` / `age` / `stale` / `client`），
   監看遙控器→飛控的控制命令，不改變原本的直通轉送。
+- **馬達配置（`config.h`）**：依機架圖修正 Quad-X 轉向定義（M1/M3 = CW、M2/M4 = CCW），
+  並新增單顆馬達測試命令 `mottest`（`index` 1~8、`value` PWM、`ms` 時長），方便地面檢查轉向。
+
+### v2.4.2 重點
+
+- 三支固件版號同步升到 `2.4.2`；程式行為與 2.4.1 相同，只是版號與文件同步。
+- 沿用 2.4.1 的 BMI270 軸向定義（pitch+ = 機頭向下、roll+ = 機身右側向下、
+  yaw+ = 由上往下看順時針）；若尚未重做姿態歸零與搖桿校正，請先完成再上機。
+
+### v2.4.1 重點
+
+- 飛控板 BMI270 姿態軸向修正：roll / pitch 原本軸向互換，已改成
+  **pitch+ = 機頭向下、roll+ = 機身右側向下、yaw+ = 由上往下看順時針**；
+  陀螺儀、加速度計、地磁計的軸與符號一併重算。
+- 因為軸向定義變更，Roll/Pitch 儲存零點的 NVS key 改為 `lvlo2` / `lvlp2`，
+  舊校正值自動失效——**升級後請重做一次姿態歸零與搖桿校正**。
 
 ### v2.4.0 重點
 
@@ -190,17 +206,21 @@ https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json
 
 ```
     Type-C / 機頭 ↑
-    M1(FL) CCW     M2(FR) CW
+    M1(FL) CW      M2(FR) CCW
             \   /
              \ /
               X
              / \
             /   \
-    M4(RL) CW      M3(RR) CCW
+    M4(RL) CCW      M3(RR) CW
           機尾 ↓
 ```
 
-X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
+對角同轉向：M1/M3 順時針 (CW)、M2/M4 逆時針 (CCW)。轉向由馬達線 / ESC 設定決定，
+程式只依此推導 yaw 的反作用力矩（yaw+ = 由上往下看順時針 → 加速 CCW 的 M2/M4）。
+
+X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反
+（M5/M7 = CCW、M6/M8 = CW）。
 
 ## 序列命令
 
@@ -217,6 +237,7 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 | motors    | `{"cmd":"motors","count":8}`                          | 切換 4 / 8 槳                           |
 | pid       | `{"cmd":"pid","axis":"roll","kp":3,"ki":0.08,"kd":8}` | 線上調 PID；可另帶 `ff` / `dff` / `fltt` / `flte` / `fltd` / `pdmax` |
 | motmin    | `{"cmd":"motmin","index":1,"value":1050}`             | 最低啟動 PWM（index 0=全部，存 NVS）    |
+| mottest   | `{"cmd":"mottest","index":1,"value":1300,"ms":3000}` | 單顆馬達測試：只有該顆以 value 轉 ms（index 0=停止，解鎖中拒絕） |
 | nopid     | `{"cmd":"nopid","on":1}`                              | ESC 行程校正：略過 PID                  |
 | mode      | `{"cmd":"mode","mode":"manual"}`                      | 控制模式：`auto`（PID+濾波+配平）/ `manual`（無 PID 平衡） |
 | calibrate | `{"cmd":"calibrate","sensor":"bmi270"}`               | BMI270 陀螺零點 + Roll/Pitch 歸零（解鎖中拒絕） |
@@ -230,8 +251,7 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 
 ```
 {"ack":"arm"}
-{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.5.0"}
-{"evt":"failsafe"}
+{"evt":"ready","fw":"ESP32-S3 Flybox","ver":"2.5.0"}{"evt":"failsafe"}
 {"evt":"flip"}
 {"err":"bad cmd"}
 {"t":12345,"armed":1,"mcount":4,"hold":0,"magok":1,"flip":0,"sat":0,
@@ -247,9 +267,9 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
   `sat` 表示混控是否飽和（1 = roll/pitch 或 yaw 被行程限制）；
   `mode` 為 0=手動控制 / 1=自動控制。
 - 方向慣例：`set`（設定點）用控制正向：roll+ = 右傾、pitch+ = 機頭下壓、
-  yaw+ = 機頭左轉；`gyro` / `att` 用 IMU 正向：roll+ = 右傾、pitch+ = 抬頭、
-  yaw+ = 順時針（機頭向右）。因此自動模式穩定後 `set.pitch` 與 `gyro.pitch`、
-  `set.yaw` 與 `gyro.yaw` 會是反號。
+  yaw+ = 機頭左轉；`gyro` / `att` 用 IMU 正向：**pitch+ = 機頭向下、
+  roll+ = 機身右側向下、yaw+ = 由上往下看順時針**。roll / pitch 的兩組正向相同，
+  只有 yaw 相反，因此自動模式穩定後 `set.yaw` 與 `gyro.yaw` 會是反號。
 - 每次開機都會自動執行 BMI270 校正（陀螺零點 + 以開機時的姿態作為 Roll/Pitch 零點），
   因此常溫靜置開機後 `att.roll` / `att.pitch` 即為 0；開機時機體必須靜止放平。
 - BMI270 校正（`sensor:"bmi270"`）會量陀螺零點並以當前姿態作為 Roll/Pitch 零點，
@@ -463,6 +483,8 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
 - **PID 參數校正**：網頁「PID 設定」頁，roll / pitch / yaw 各自 Kp / Ki / Kd，
   下傳 `{"cmd":"pid","axis":...}`。
 - **PWM 馬達最低啟動數值設定**：網頁「馬達校正」頁，M1–M8 各自設定並下傳 `motmin`。
+- **單顆馬達測試**：同一頁的「單顆馬達測試」按鈕（M1–M8），拆槳後按一下即讓該顆馬達
+  以指定 PWM / 秒數單獨轉動（`mottest`），用來確認 index 與實體位置、轉向是否正確。
 - **未校正搖桿的行程對應**：Pitch/Roll 在尚未做搖桿校正時，以開機讀值為中心、
   依實際推過的行程換算；推過 `AUTO_SPAN_MIN`（200 counts）就採用實際值，推到機械端點
   即為滿刻度，回中必定為 0。若搖桿行程明顯不對稱，還是做一次完整校正最準。
@@ -529,17 +551,20 @@ X8 同軸：M5=FL、M6=FR、M7=RR、M8=RL，同臂下槳轉向與上槳相反。
   `ESC_MIN~ESC_MAX`，不再硬切；遙測的 `sat` 為 1 表示本輪有飽和。
 - 陀螺濾波預設為卡爾曼（Q=2.0 / R=2.0），可改用一階低通 `GYRO_LPF`。
 - 機體軸向對應在 `config.h` 的 `IMU_GYRO_*_AXIS` / `_SIGN` 與 `IMU_ACC_*`。
-  M5Unified 校正後的板載座標為 **+X = 機頭 (USB Type-C)、+Y = 左舷、+Z = 朝上**，
-  本飛控再轉成 NED：前 = +X、右 = -Y、下 = -Z。陀螺儀正方向定義為
-  **roll 右傾、pitch 抬頭、yaw 機頭向右**；若實機轉動方向相反，只改對應的 SIGN，
+  實機測試 (2.4.x) 反推出的板載軸為 **軸0 = 右舷、軸1 = 機尾、軸2 = 朝下**
+  （右手系，即模組相對機身繞横軸轉了 180°），換算成 NED：前 = -軸1、右 = +軸0、
+  下 = +軸2。加速度計回報特定力（raw = 負的重力分量）、陀螺儀與地磁計回報沿軸分量，
+  所以兩者的 SIGN 不同，不可互相抄。
+  姿態正方向定義為 **pitch+ = 機頭向下、roll+ = 機身右側向下、
+  yaw+ = 由上往下看順時針**；若實機轉動方向相反，只改對應的 SIGN，
   不必改 PID 或混控。
-- 混控（`mixer.h`）與搖桿設定點使用另一組「控制正向」：
+- 混控（`mixer.h`）與搖桿設定點使用「控制正向」：
   **roll 右傾、pitch 機頭下壓（前進）、yaw 機頭左轉**。
-  `controlStep()` 進 PID 前會把 `gyro.pitch` / `gyro.yaw` 取負號換算成控制正向，
-  因此正設定點才會得到「機頭下壓、機頭左轉」的反應；這兩個負號不可移除，
-  否則 pitch / yaw 會變成正回饋而發散。
-- BMM150 在板上相對 BMI270 旋轉了 90°，M5Unified 只反轉 X/Z，因此地磁另用
-  `IMU_MAG_*_AXIS` / `_SIGN` 對應（前 = -mY、右 = +mX、下 = +mZ）。
+  roll / pitch 與 IMU 正向相同，只有 yaw 相反，`controlStep()` 進 PID 前只把
+  `gyro.yaw` 取負號換算成控制正向；這個負號不可移除，否則 yaw 會變成正回饋而發散。
+- BMM150 與 accel 共用同一組板載軸（軸向同上），但地磁回報沿軸分量，
+  所以 `IMU_MAG_*_SIGN` 與 `IMU_ACC_*_SIGN` 相反（前 = -m軸1、右 = +m軸0、
+  下 = +m軸2）；換算出的磁方位以磁北為 0 度、順時針增加。
 - 姿態融合：roll/pitch 互補濾波時間常數 `ATT_TAU_S = 0.5s`，yaw 地磁修正 `ATT_MAG_TAU_S = 2.0s`；
   `MAG_DECLINATION_DEG` 可設定磁偏角（台灣約 -2 ~ -4 度），`MAG_HEADING_SIGN`
   可整組反向。

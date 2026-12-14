@@ -261,13 +261,16 @@ public:
   const Axis3&    mag()      const { return _mag; }
 
 private:
-  /* ---------- Roll / Pitch 歸零校正 (NVS) ---------- */
+  /* ---------- Roll / Pitch 歸零校正 (NVS) ----------
+   * 軸向定義改動後 (roll/pitch 互換 + pitch 反號) 舊的零點偏移對應
+   * 的是不同的軸, 因此改用新的 key (lvlo2 / lvlp2) 讓舊值自動失效,
+   * 避免把舊 roll 偏移套到新的 roll 軸上。 */
   void levelLoad() {
     Preferences p;
     if (!p.begin("flybox", true)) return;
-    if (p.isKey("lvlo") && p.isKey("lvlp")) {
-      _attOff[0] = p.getFloat("lvlo", 0.0f);
-      _attOff[1] = p.getFloat("lvlp", 0.0f);
+    if (p.isKey("lvlo2") && p.isKey("lvlp2")) {
+      _attOff[0] = p.getFloat("lvlo2", 0.0f);
+      _attOff[1] = p.getFloat("lvlp2", 0.0f);
       _levelValid = true;
     }
     p.end();
@@ -276,8 +279,8 @@ private:
   void levelSave() {
     Preferences p;
     if (!p.begin("flybox", false)) return;
-    p.putFloat("lvlo", _attOff[0]);
-    p.putFloat("lvlp", _attOff[1]);
+    p.putFloat("lvlo2", _attOff[0]);
+    p.putFloat("lvlp2", _attOff[1]);
     p.end();
     _levelValid = true;
   }
@@ -371,11 +374,13 @@ private:
   }
 
   /* 傾斜補償方位角: 以目前 roll/pitch 把地磁向量轉到水平面,
-   * 回傳以磁北為 0 度、順時針增加的方位角 (含磁偏角)。 */
+   * 回傳以磁北為 0 度、順時針增加的方位角 (含磁偏角)。
+   * 傾斜補償公式的 pitch 採「機頭抬起為正」, 而 _att.pitch 是
+   * 「機頭向下為正」, 因此這裡用 -pitch 代入 (cos 為偶函數不受影響)。 */
   float headingFromMag() const {
     const float sr = sinf(_att.roll  * DEG_TO_RAD);
     const float cr = cosf(_att.roll  * DEG_TO_RAD);
-    const float sp = sinf(_att.pitch * DEG_TO_RAD);
+    const float sp = sinf(-_att.pitch * DEG_TO_RAD);
     const float cp = cosf(_att.pitch * DEG_TO_RAD);
     const float xh = _mag.x * cp + _mag.y * sr * sp + _mag.z * cr * sp;
     const float yh = _mag.y * cr - _mag.z * sr;
@@ -389,9 +394,11 @@ private:
     float rollAcc = 0.0f, pitchAcc = 0.0f;
     if (accOk) {
       /* 機體 +Z 軸的加速度慣例: 平放時 _acc.z = +1g、倒置 -1g
-       * (翻機判定也用這個慣例)。roll 右傾為正、pitch 抬頭為正。 */
+       * (翻機判定也用這個慣例)。_acc 為機體軸的重力分量:
+       * 前 = +X (機頭下壓時為正)、右 = +Y (右側下壓時為正)。
+       * 正方向: roll+ = 右側向下, pitch+ = 機頭向下。 */
       rollAcc  = atan2f(_acc.y, _acc.z) * RAD_TO_DEG;
-      pitchAcc = atan2f(-_acc.x, sqrtf(_acc.y * _acc.y + _acc.z * _acc.z)) * RAD_TO_DEG;
+      pitchAcc = atan2f(_acc.x, sqrtf(_acc.y * _acc.y + _acc.z * _acc.z)) * RAD_TO_DEG;
     }
 
     /* 第一筆有效資料: 直接以加速度計 / 地磁計初始化 */

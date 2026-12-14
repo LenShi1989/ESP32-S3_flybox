@@ -1,8 +1,7 @@
 /*
  * ESP32-S3 飛控板 (M5Stack AtomS3R-Ext) 韌體
  * ---------------------------------------------------------------
- * 版本 (Version): 2.5.0        (見 config.h 的 FW_VERSION)
- * 名稱 (Name):    ESP32-S3 Flybox
+ * 版本 (Version): 2.5.0        (見 config.h 的 FW_VERSION) * 名稱 (Name):    ESP32-S3 Flybox
  * ---------------------------------------------------------------
  * - Arduino IDE 1.8.19 / ESP32 core 2.x 或 3.x
  * - PID 演算法 (三軸 rate PID) + 陀螺儀回授自主平衡
@@ -11,7 +10,8 @@
  * - 姿態: 互補濾波 (陀螺 + 加速度計 + 地磁), 遙測回報 roll/pitch/yaw
  * - RS-232 (UART1, 115200 8N1) 與 WT32-ETH01 接收機交換單行 JSON
  *   命令: ping / led / arm / disarm / calibrate (bmi270/bmm150) / nopid /
- *         throttle / hold / motors / setpoints / pid / motmin / telemetry / status
+ *         throttle / hold / motors / setpoints / pid / motmin / mottest /
+ *         telemetry / status
  * - 開機預設 4 槳 Quad-X (X4), 可執行中切換 8 槳 X8 同軸
  * - 狀態燈: 板載 RGB + 外接 G39 LED, 由遙控器 led 命令控制
  * - 機頭方向 = USB Type-C 接口方向
@@ -64,6 +64,10 @@ uint8_t  ledValue = 0;
 
 uint16_t motorMin[MAX_MOTORS];
 float    motorUs[MAX_MOTORS];
+
+uint8_t  testMotor   = 0;              /* 單顆馬達測試: 0=未啟動, 1~8=測試中的馬達 */
+uint16_t testUs      = MOTOR_TEST_US;  /* 測試用 PWM */
+uint32_t testUntilMs = 0;              /* 測試結束時間 (millis) */
 
 uint32_t lastCtrlUs = 0;
 uint32_t lastTelMs  = 0;
@@ -198,16 +202,15 @@ static void controlStep(float dt) {
      * 座標慣例: 混控 (mixer.h) 與搖桿設定點的正向是
      *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉;
      * IMU 陀螺的正向則是
-     *   roll+ = 右傾, pitch+ = 機頭抬起, yaw+ = 機頭右轉。
-     * pitch / yaw 的混控正向與陀螺正向相反, 因此量測值取負號,
-     * 讓 PID 的「設定點 - 量測值」在混控座標中計算; 否則設定點
-     * 為正時迴路會變成正回饋而發散。 */
+     *   roll+ = 右側向下, pitch+ = 機頭向下, yaw+ = 順時針 (機頭向右)。
+     * roll / pitch 與混控正向相同, 只有 yaw 相反, 因此僅 yaw 的
+     * 量測值取負號, 讓 PID 的「設定點 - 量測值」在混控座標中計算;
+     * 否則 yaw 設定點為正時迴路會變成正回饋而發散。 */
     bool centered = setRoll  < TRIM_DEADBAND && setRoll  > -TRIM_DEADBAND &&
                     setPitch < TRIM_DEADBAND && setPitch > -TRIM_DEADBAND;
-    /* PID::update 的第四參數 limit=true = 限制積分成長 (ArduPilot 語意)。 */
-    rOut = pidRoll.update(setRoll,   gyroNow.roll,   dt, !centered || mixSatPrev);
-    pOut = pidPitch.update(setPitch, -gyroNow.pitch, dt, !centered || mixSatPrev);
-    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,   dt, mixSatPrev);
+    rOut = pidRoll.update(setRoll,   gyroNow.roll, dt, centered);
+    pOut = pidPitch.update(setPitch, gyroNow.pitch, dt, centered);
+    yOut = pidYaw.update(setYaw,     -gyroNow.yaw,  dt);
   } else {
     pidRoll.reset();
     pidPitch.reset();
@@ -227,6 +230,24 @@ static void controlStep(float dt) {
     if (v > ESC_MAX) v = ESC_MAX;
     motorUs[i] = v;
     escWriteUs(i, v);
+  }
+
+  /* 單顆馬達測試: 只讓 testMotor 以 testUs 轉動, 其餘維持 ESC_MIN。
+   * 解鎖後立即取消, 避免與混控輸出打架。 */
+  if (testMotor) {
+    if (!armed && millis() < testUntilMs) {
+      for (uint8_t i = 0; i < MAX_MOTORS; i++) {
+        float v = (i == (uint8_t)(testMotor - 1)) ? (float)testUs : (float)ESC_MIN;
+        motorUs[i] = v;
+        escWriteUs(i, v);
+      }
+    } else {
+      uint8_t done = testMotor;
+      testMotor = 0;
+      char b[48];
+      snprintf(b, sizeof b, "{\"evt\":\"mottest\",\"index\":%u}", (unsigned)done);
+      linkSendLine(b);
+    }
   }
 }
 
@@ -330,6 +351,7 @@ static void handleCommand(char* s) {
     resetControlState();
     throttleUs = ESC_MIN;
     hold = false;
+    testMotor = 0;
     armed = true;
     lastControlMs = millis();
     ackCmd("arm");
@@ -439,6 +461,28 @@ static void handleCommand(char* s) {
       pref.putUShort(k, motorMin[idx - 1]);
     }
     ackCmd("motmin");
+
+  } else if (!strcmp(cmd, "mottest")) {
+    if (armed || pidBypass) { linkSendLine("{\"err\":\"armed\"}"); return; }
+    long idx = jInt(s, "index", 0);
+    long val = jInt(s, "value", MOTOR_TEST_US);
+    long ms  = jInt(s, "ms", MOTOR_TEST_MS);
+
+    if (idx == 0) {
+      testMotor = 0;                     /* 停止 */
+      ackCmd("mottest");
+    } else if (idx < 1 || idx > MAX_MOTORS || !motorOutputEnabled((uint8_t)idx - 1)) {
+      linkSendLine("{\"err\":\"mottest\"}");
+    } else {
+      if (val < MOTOR_TEST_MIN_US) val = MOTOR_TEST_MIN_US;
+      if (val > MOTOR_TEST_MAX_US) val = MOTOR_TEST_MAX_US;
+      if (ms < MOTOR_TEST_MIN_MS) ms = MOTOR_TEST_MIN_MS;
+      if (ms > MOTOR_TEST_MAX_MS) ms = MOTOR_TEST_MAX_MS;
+      testUs      = (uint16_t)val;
+      testMotor   = (uint8_t)idx;
+      testUntilMs = millis() + (uint32_t)ms;
+      ackCmd("mottest");
+    }
 
   } else if (!strcmp(cmd, "telemetry")) {
     long v = jInt(s, "value", telIntervalMs);

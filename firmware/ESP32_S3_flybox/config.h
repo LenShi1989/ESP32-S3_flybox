@@ -36,28 +36,32 @@
  * Quad-X 位置 (Type-C 機頭朝上):
  *
  *        Type-C / 機頭 ^
- *    M1(FL) CCW     M2(FR) CW
+ *    M1(FL) CW      M2(FR) CCW
  *            \   /
  *             \ /
  *              X
  *             / \
  *            /   \
- *    M4(RL) CW      M3(RR) CCW
+ *    M4(RL) CCW      M3(RR) CW
  *          機尾 v
+ *
+ * 對角同轉向 (M1/M3 = CW, M2/M4 = CCW)。
+ * 方向是「由上往下看螺旋槳」的轉向, 由馬達線 / ESC 設定決定,
+ * 程式只依此推導 yaw 反作用力矩, 不會改變馬達實際轉向。
  *
  * 8 槳 X8 同軸: M5=FL, M6=FR, M7=RR, M8=RL (同臂下槳, 轉向與上槳相反)
  */
 #define MOTOR_COUNT 4        /* 開機預設: 4 旋翼 Quad-X (X4) */
 #define MAX_MOTORS  8
 
-#define MOTOR1_PIN  5    /* FL, CCW */
-#define MOTOR2_PIN  6    /* FR, CW  */
-#define MOTOR3_PIN  7    /* RR, CCW */
-#define MOTOR4_PIN  8    /* RL, CW  */
-#define MOTOR5_PIN 38    /* FL 下槳, CW  */
-#define MOTOR6_PIN 39    /* FR 下槳, CCW (預設改為狀態燈, 見檔尾) */
-#define MOTOR7_PIN  3    /* RR 下槳, CW  */
-#define MOTOR8_PIN  4    /* RL 下槳, CCW */
+#define MOTOR1_PIN  5    /* FL, CW  */
+#define MOTOR2_PIN  6    /* FR, CCW */
+#define MOTOR3_PIN  7    /* RR, CW  */
+#define MOTOR4_PIN  8    /* RL, CCW */
+#define MOTOR5_PIN 38    /* FL 下槳, CCW */
+#define MOTOR6_PIN 39    /* FR 下槳, CW (預設改為狀態燈, 見檔尾) */
+#define MOTOR7_PIN  3    /* RR 下槳, CCW */
+#define MOTOR8_PIN  4    /* RL 下槳, CW  */
 
 #define ESC_MIN        1000
 #define ESC_MAX        2000
@@ -89,6 +93,20 @@
 #define MOTOR_MIN_US  1000
 #define MOTOR_MIN_MIN 1000
 #define MOTOR_MIN_MAX 1500
+
+/* ---------- 單顆馬達測試 (拆槳用) ----------
+ * {"cmd":"mottest","index":N,"value":1300,"ms":3000}
+ * index 1~8 = 只讓該顆馬達以 value 轉動 ms 毫秒, index 0 = 停止;
+ * 測試期間其餘馬達保持 ESC_MIN, 解鎖中 / ESC 校正中會拒絕執行,
+ * 時間到自動結束並回 {"evt":"mottest","index":N}。
+ * 數值不存 NVS。
+ */
+#define MOTOR_TEST_US     1300
+#define MOTOR_TEST_MS     3000
+#define MOTOR_TEST_MIN_US 1000
+#define MOTOR_TEST_MAX_US 2000
+#define MOTOR_TEST_MIN_MS 100
+#define MOTOR_TEST_MAX_MS 10000
 
 /* ---------- 機架設定 ---------- */
 #define KK_FRAME 0   /* 0 = Quad-X (預設 X4), 1 = Quad-+ */
@@ -140,59 +158,70 @@
 #define MAG_CAL_MIN_SPAN_UT  10.0f
 
 /* ---------- 機體軸向對應 (Type-C = 機頭) ----------
- * M5Unified 已對 AtomS3R-Ext 做固定軸向校正, getImuData() 的
- * accel / gyro 為校正後的板載座標 (M5Stack 官方 "IMU 3-Axis
- * Orientation Diagram" 即為此座標):
- *   板載 +X = 機頭 (USB Type-C 方向), +Y = 左舷, +Z = 板面朝上
- * 注意: 地磁 BMM150 的校正後座標與 accel 不同 (BMM150 在板上
- * 旋轉了 90 度), M5Unified 只做了 X/Z 反轉, 因此底下地磁軸向
- * 需另外對應: mX = -板載Y, mY = -板載X, mZ = -板載Z。
+ * 姿態 / 角速度的正方向定義 (遙測 att 與 gyro 都是這一組):
+ *   Pitch + = 機頭向下, Pitch - = 機頭向上
+ *   Roll  + = 機身右側向下, Roll - = 機身左側向下
+ *   Yaw   + = 由上往下看順時針旋轉
  *
- * 本飛控採用 NED 機體座標 (右手系):
- *   +X = 前進 (USB Type-C), +Y = 右, +Z = 下
- * 因此 (accel / gyro):
- *   前 = +板載X, 右 = -板載Y, 下 = -板載Z
+ * 機體座標 (右手系, NED): +X = 機頭, +Y = 右舷, +Z = 下。
  *
- * 角速度 (deg/s, 右手定則):
- *   roll  繞 +X: 右傾 (右翼下壓) 為正
- *   pitch 繞 +Y: 機頭抬起 為正
- *   yaw   繞 +Z: 機頭向右 (由上往下看順時針) 為正
- * 若實機轉動方向相反, 只改對應的 SIGN, 不必改 PID 或混控。
+ * 板載軸 (依 2.4.0 版韌體的實機靜態測試反推, 已用右手系與加速度計
+ * 慣例驗証):
+ *   軸0 = 右舷 (右 = +軸0)
+ *   軸1 = 機尾 (前 = -軸1)
+ *   軸2 = 朝下 (下 = +軸2)
+ * 三者構成右手系 (軸0 x 軸1 = 軸2), 也就是模組相對機身繞著横軸
+ * 轉了 180 度 (板載 Y 指向機尾、Z 軸朝下)。
+ * 加速度計與地磁計在同一組軸上但慣例不同, 所以兩者符號不會一樣:
+ *   - 加速度計回報「特定力」(靜止平放時朝上的軸 = +1g),
+ *     即 raw = -(重力在該軸的分量) => 前方 sign 為 +1
+ *   - 陀螺儀 / 地磁計回報沿軸的向量分量 => 前方 sign 為 -1
+ * 舊版把軸0 當 roll、軸1 當 pitch, 造成實測「roll 顯示 pitch 動作、
+ * pitch 顯示 roll 動作」, 這一版已互換並同步修正符號。
+ * 注意: 陀螺儀三軸如果整組取反, 會讓 PID 變成正回饋, 起飛即翻,
+ * 所以 SIGN 必須依上面的軸向推定, 不能三軸都寫 +1。
+ *
+ * 角速度 (deg/s) = IMU_GYRO_*_AXIS 取的板載軸 × SIGN:
+ *   roll  = -軸1 (繞機頭軸, 右側下壓為正)
+ *   pitch = -軸0 (繞右舷軸, 機頭下壓為正)
+ *   yaw   = +軸2 (繞下軸, 由上往下看順時針為正)
+ * 若實機轉動方向仍相反, 只改對應的 SIGN, 不必改 PID 或混控。
  * 校正方式: 見 docs/調機測試清單.md 的 "IMU 方向" 一節。
  *
- * 控制設定點 / 混控正向 (與上面 IMU 正向不同, 係數見 mixer.h):
+ * 控制設定點 / 混控正向 (係數見 mixer.h):
  *   roll+ = 右傾, pitch+ = 機頭下壓 (前進), yaw+ = 機頭左轉
- * controlStep() 進 PID 前會把 gyro.pitch / gyro.yaw 取負號轉成控制
- * 正向, 所以這裡的 SIGN 只依 IMU 實測方向調整, 不要為了修正搖桿
- * 方向而改。
- * 
+ * 其中 roll / pitch 與上面 IMU 正向相同, 只有 yaw 相反, 所以
+ * controlStep() 只把 gyro.yaw 取負號; 這個負號不可移除, 否則 yaw
+ * 迴路會變成正回饋而發散。這裡的 SIGN 只依 IMU 實測方向調整,
+ * 不要為了修正搖桿方向而改。
+ *
  * 修正記錄:
- * - Roll 上下顛倒: IMU_GYRO_ROLL_SIGN 由 +1 改為 -1
- * - Pitch 方向相反: IMU_GYRO_PITCH_SIGN 由 +1 改為 -1
- * - 加速度計對應修正: Right/Down 符號對應陀螺儀
+ * - 2.4.x: roll / pitch 軸互換 (原本軸0/軸1 對調), 並改為
+ *   pitch+ = 機頭下壓 (原本機頭抬起為正)
  */
-#define IMU_GYRO_ROLL_AXIS   0
+#define IMU_GYRO_ROLL_AXIS   1
 #define IMU_GYRO_ROLL_SIGN   (-1.0f)
-#define IMU_GYRO_PITCH_AXIS  1
+#define IMU_GYRO_PITCH_AXIS  0
 #define IMU_GYRO_PITCH_SIGN  (-1.0f)
 #define IMU_GYRO_YAW_AXIS    2
 #define IMU_GYRO_YAW_SIGN    ( 1.0f)
 
-/* 加速度計機體軸 (單位 g): +X 前, +Y 右, +Z 下 */
-#define IMU_ACC_FORWARD_AXIS  0
+/* 加速度計機體軸 (單位 g): 前 = +軸1, 右 = -軸0, 下 = -軸2 */
+#define IMU_ACC_FORWARD_AXIS  1
 #define IMU_ACC_FORWARD_SIGN ( 1.0f)
-#define IMU_ACC_RIGHT_AXIS    1
+#define IMU_ACC_RIGHT_AXIS    0
 #define IMU_ACC_RIGHT_SIGN   (-1.0f)
 #define IMU_ACC_DOWN_AXIS     2
 #define IMU_ACC_DOWN_SIGN    (-1.0f)
 
-/* 地磁計機體軸 (單位 uT): 前 = -mY, 右 = +mX, 下 = +mZ */
+/* 地磁計機體軸 (單位 uT): 同一組板載軸, 但回報沿軸分量 (不取負),
+ * 因此符號與加速度計相反: 前 = -軸1, 右 = +軸0, 下 = +軸2 */
 #define IMU_MAG_FORWARD_AXIS  1
 #define IMU_MAG_FORWARD_SIGN (-1.0f)
 #define IMU_MAG_RIGHT_AXIS    0
 #define IMU_MAG_RIGHT_SIGN   ( 1.0f)
 #define IMU_MAG_DOWN_AXIS     2
-#define IMU_MAG_DOWN_SIGN    (-1.0f)
+#define IMU_MAG_DOWN_SIGN    ( 1.0f)
 
 /* ---------- 姿態融合 (六軸 + 地磁) ----------
  * 陀螺儀積分 -> 加速度計修正 roll/pitch (互補濾波),

@@ -187,19 +187,20 @@ https://static-cdn.m5stack.com/resource/arduino/package_m5stack_index.json
 | RS-232 TX                     | G1                   | 飛控 TX → 接收機 RX         |
 | RS-232 RX                     | G2                   | 飛控 RX ← 接收機 TX         |
 | M1 FL / M2 FR / M3 RR / M4 RL | G5 / G6 / G7 / G8    | 上槳                        |
-| M5 FL / M6 FR / M7 RR / M8 RL | G38 / G39 / G3 / G4  | X8 下槳（G39 預設為狀態燈） |
+| M5 FL / M6 FR / M7 RR / M8 RL | G5 / G6 / G7 / G8    | X8 下槳（與上槳共用訊號）    |
 | 外接狀態燈                    | G39                  | 與板載 RGB 同步，遙控器控制 |
 | BMI270                        | SCL=G0, SDA=G45      | 板載，由 M5Unified 初始化   |
 | BMM150                        | 經 BMI270 Sensor Hub | 板載，由 M5Unified 讀取     |
 
-> **注意**：腳位依 AtomS3R-Ext 官方規格：M1–M4 = G5–G8、M5–M8 = G38/G39/G3/G4，
+> **注意**：M1–M4 使用 G5–G8；X8 同軸的 M5–M8 與同臂 M1–M4 **共用同一條 PWM 訊號**
+> （M5=G5、M6=G6、M7=G7、M8=G8），上下槳請裝反向槳。共用訊號時上下槳無法差動，
+> 因此 8 槳模式的 yaw 分量會互相抵銷（roll/pitch 正常）。
 > RS-232 使用 PORT.CUSTOM 的 G1/G2。若實際拉線不同，請修改 `config.h`。
 > RS-232 請確認是否外接 MAX3232 之類的收發器，勿直接把 RS-232 準位接到 GPIO。
 >
-> **狀態燈**：G39 預設作為外接狀態燈（`STATUS_LED_PIN`），與板載 RGB 同步，
-> 可用遙控器「模擬搖桿」頁的「狀態燈 G39」按鈕控制。因為 G39 同時是 X8 的 M6，
-> 啟用狀態燈後 8 槳模式會被拒絕（`{"err":"motor6 led"}`）；若要把 M6 改到其他腳位，
-> 修改 `MOTOR6_PIN` 即可恢復 X8。
+> **狀態燈**：G39 作為外接狀態燈（`STATUS_LED_PIN`），與板載 RGB 同步，
+> 可用遙控器「模擬搖桿」頁的「狀態燈 G39」按鈕控制；G39 已與馬達腳位分開，
+> 不影響 8 槳切換。
 
 馬達位置 (Quad-X，Type-C 機頭朝上)：
 

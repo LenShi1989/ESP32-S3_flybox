@@ -49,7 +49,7 @@
  * 方向是「由上往下看螺旋槳」的轉向, 由馬達線 / ESC 設定決定,
  * 程式只依此推導 yaw 反作用力矩, 不會改變馬達實際轉向。
  *
- * 8 槳 X8 同軸: M5=FL, M6=FR, M7=RR, M8=RL (同臂下槳, 轉向與上槳相反)
+ * 8 槳 X8 同軸: M5=FL, M6=FR, M7=RR, M8=RL (同臂下槳, 與上槳共用 PWM 腳位, 轉向相反)
  */
 #define MOTOR_COUNT 4        /* 開機預設: 4 旋翼 Quad-X (X4) */
 #define MAX_MOTORS  8
@@ -58,10 +58,10 @@
 #define MOTOR2_PIN  6    /* FR, CCW */
 #define MOTOR3_PIN  7    /* RR, CW  */
 #define MOTOR4_PIN  8    /* RL, CCW */
-#define MOTOR5_PIN 38    /* FL 下槳, CCW */
-#define MOTOR6_PIN 39    /* FR 下槳, CW (預設改為狀態燈, 見檔尾) */
-#define MOTOR7_PIN  3    /* RR 下槳, CCW */
-#define MOTOR8_PIN  4    /* RL 下槳, CW  */
+#define MOTOR5_PIN  5    /* FL 下槳, CCW, 與 M1 共用 G5 */
+#define MOTOR6_PIN  6    /* FR 下槳, CW,  與 M2 共用 G6 */
+#define MOTOR7_PIN  7    /* RR 下槳, CCW, 與 M3 共用 G7 */
+#define MOTOR8_PIN  8    /* RL 下槳, CW,  與 M4 共用 G8 */
 
 #define ESC_MIN        1000
 #define ESC_MAX        2000
@@ -299,9 +299,8 @@
  *   {"cmd":"led","mode":"on"|"off"|"blink"}
  * 未解鎖慢閃, 已解鎖快閃 (與板載 RGB 相同)。
  *
- * 注意: G39 原本是 X8 的 M6 (FR 下槳)。啟用狀態燈後 M6 不再輸出,
- * 因此要求 8 槳時會回 {"err":"motor6 led"} 並維持原槳數。
- * 若要把 M6 改到其他腳位, 修改 MOTOR6_PIN 使兩者不同即可恢復 X8。
+ * 注意: 狀態燈使用 G39, 與馬達腳位 (M1~M8 = G5~G8) 不衝突。
+ * X8 同軸的 M5~M8 與同臂 M1~M4 共用同一條 PWM 訊號。
  */
 #define USE_GPIO_STATUS_LED    1
 #define STATUS_LED_PIN         39

@@ -366,7 +366,7 @@
           <button data-mtest="8">M8</button>
         </div>
         <p class="muted small" id="mtest-state">-</p>
-        <p class="muted small">M5~M8 僅在 8 槳 (X8) 模式接線時有效；M6 被 G39 狀態燈占用時會回 <code>{"err":"mottest"}</code>。</p>
+        <p class="muted small">M5~M8 與同臂 M1~M4 共用同一條 PWM 訊號（M5=G5、M6=G6、M7=G7、M8=G8），因此測 M5~M8 時同臂上槳會一起轉動。</p>
       </div>
 
       <h3>校正步驟</h3>

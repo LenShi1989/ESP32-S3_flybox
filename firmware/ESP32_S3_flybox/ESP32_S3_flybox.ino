@@ -230,17 +230,17 @@ static void controlStep(float dt) {
     if (v < ESC_MIN) v = ESC_MIN;
     if (v > ESC_MAX) v = ESC_MAX;
     motorUs[i] = v;
-    escWriteUs(i, v);
   }
 
   /* 單顆馬達測試: 只讓 testMotor 以 testUs 轉動, 其餘維持 ESC_MIN。
    * 解鎖後立即取消, 避免與混控輸出打架。 */
+  bool testActive = false;
   if (testMotor) {
     if (!armed && millis() < testUntilMs) {
+      testActive = true;
       for (uint8_t i = 0; i < MAX_MOTORS; i++) {
-        float v = (i == (uint8_t)(testMotor - 1)) ? (float)testUs : (float)ESC_MIN;
-        motorUs[i] = v;
-        escWriteUs(i, v);
+        motorUs[i] = (i == (uint8_t)(testMotor - 1)) ? (float)testUs
+                                                     : (float)ESC_MIN;
       }
     } else {
       uint8_t done = testMotor;
@@ -249,6 +249,14 @@ static void controlStep(float dt) {
       snprintf(b, sizeof b, "{\"evt\":\"mottest\",\"index\":%u}", (unsigned)done);
       linkSendLine(b);
     }
+  }
+
+  /* X8 同軸時 M5~M8 與同臂 M1~M4 共用 GPIO: 同一腳位只寫一次,
+   * 並取上下槳平均, 避免 M5~M8 的值覆蓋 M1~M4。 */
+  if (testActive) {
+    escWriteTestMotor(testMotor, (float)testUs);
+  } else {
+    escWriteMotors(motorUs, motorCount);
   }
 }
 
@@ -428,7 +436,7 @@ static void handleCommand(char* s) {
 
   } else if (!strcmp(cmd, "motors")) {
     if (!motorsApplyCount((uint8_t)jInt(s, "count", motorCount))) {
-      /* G39 狀態燈占用 M6, 無法使用 X8 */
+      /* M6 被狀態燈占用時無法使用 X8 */
       linkSendLine("{\"err\":\"motor6 led\"}");
       return;
     }

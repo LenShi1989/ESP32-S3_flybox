@@ -2,22 +2,34 @@
 #define FLYBOX_MOTORS_H
 
 #include <Arduino.h>
-#include <ESP32Servo.h>
 #include "config.h"
 
-/* 8 顆 ESC 使用 ESP32Servo 庫產生 50Hz PWM (1000~2000us)。
- * ESP32Servo 內部使用 LEDC 硬體，支援最多 16 通道，足夠 8 顆馬達。
- * 未使用的通道仍持續輸出 ESC_MIN，避免 ESC 收不到訊號。
+/* 8 顆 ESC 使用 ESP32 內建 LEDC 產生 50Hz PWM (1000~2000us)。
+ *
+ * 為何不用 ESP32Servo: 部分版本在 ESP32-S3 會優先使用 MCPWM, 但其
+ * MCPWM 配置有誤——同一 unit 的所有 timer 的 A/B operator 都對應到
+ * 同一個 MCPWM0A/0B 訊號, 造成不同馬達共用輸出 (例如 M1 與 M3 同時
+ * 轉動)。直接使用 LEDC 可確保每顆馬達有獨立通道, 且行為跨 core
+ * 2.x / 3.x 一致。
+ *
+ * 未使用的通道仍持續輸出 ESC_MIN, 避免 ESC 收不到訊號。
  */
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+  #define ESC_LEDC_BY_PIN 1   /* core 3.x: ledcAttach/ledcWrite 以 GPIO 操作 */
+#else
+  #define ESC_LEDC_BY_PIN 0   /* core 2.x: ledcSetup/ledcAttachPin 以通道操作 */
+#endif
+
+#define ESC_PWM_BITS 14       /* ESP32-S3 LEDC 上限 14-bit (50Hz 下 1 count 約 1.2us) */
+#define ESC_PERIOD_US (1000000UL / ESC_PWM_HZ)
 
 static const uint8_t MOTOR_PINS[MAX_MOTORS] = {
   MOTOR1_PIN, MOTOR2_PIN, MOTOR3_PIN, MOTOR4_PIN,
   MOTOR5_PIN, MOTOR6_PIN, MOTOR7_PIN, MOTOR8_PIN
 };
 
-static Servo motorServos[MAX_MOTORS];
-
-/* 狀態燈與馬達腳位衝突時，該馬達停用（不初始化 Servo，也不輸出）。
+/* 狀態燈與馬達腳位衝突時，該馬達停用（不初始化 PWM，也不輸出）。
  * 預設 G39 = MOTOR6，啟用外接狀態燈後 M6 停用，因此 X8 無法使用。 */
 #if USE_GPIO_STATUS_LED && (STATUS_LED_PIN == MOTOR6_PIN)
   #define MOTOR6_OUTPUT_ENABLED 0
@@ -40,7 +52,17 @@ static inline void escWriteUs(uint8_t i, float us) {
   if (!motorOutputEnabled(i)) return;
   if (us < ESC_MIN) us = ESC_MIN;
   if (us > ESC_MAX) us = ESC_MAX;
-  motorServos[i].writeMicroseconds((int)us);
+
+  /* 將 1000~2000us 映射到 0~(2^ESC_PWM_BITS - 1) 的 duty。 */
+  const uint32_t maxDuty = (1UL << ESC_PWM_BITS) - 1UL;
+  uint32_t duty = (uint32_t)(us * (float)maxDuty / (float)ESC_PERIOD_US + 0.5f);
+  if (duty > maxDuty) duty = maxDuty;
+
+#if ESC_LEDC_BY_PIN
+  ledcWrite(MOTOR_PINS[i], duty);
+#else
+  ledcWrite(i, duty);
+#endif
 }
 
 /* 對所有啟用中的馬達輸出同一個 PWM (ESC 行程校正用) */
@@ -67,17 +89,16 @@ static inline void motorsEscCalibrate() {
 }
 
 static inline void motorsInit() {
-  // ESP32Servo 預設使用所有可用的 LEDC 通道，需先配置足夠的定時器
-  ESP32PWM::allocateTimer(0);
-  ESP32PWM::allocateTimer(1);
-  ESP32PWM::allocateTimer(2);
-  ESP32PWM::allocateTimer(3);
-
   for (uint8_t i = 0; i < MAX_MOTORS; i++) {
     if (!motorOutputEnabled(i)) continue;
-    motorServos[i].setPeriodHertz(ESC_PWM_HZ);    // 50Hz
-    motorServos[i].attach(MOTOR_PINS[i], ESC_MIN, ESC_MAX);  // 1000-2000us
-    motorServos[i].writeMicroseconds(ESC_MIN);
+#if ESC_LEDC_BY_PIN
+    /* core 3.x 會自動分配 LEDC 通道, 避免與其他周邊衝突。 */
+    ledcAttach(MOTOR_PINS[i], ESC_PWM_HZ, ESC_PWM_BITS);
+#else
+    ledcSetup(i, ESC_PWM_HZ, ESC_PWM_BITS);
+    ledcAttachPin(MOTOR_PINS[i], i);
+#endif
+    escWriteUs(i, ESC_MIN);
   }
 }
 

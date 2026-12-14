@@ -20,8 +20,12 @@
  *          機尾 v
  *
  *   對角同轉向 (M1/M3 = CW, M2/M4 = CCW); 正/反槳需對應馬達轉向。
- *   yaw 係數來自反作用力矩: yaw+ (由上往下看順時針) 加速 CCW 的
- *   M2/M4, 因此與馬達轉向設定相反的那一組才是 +1。
+ *
+ * 混控正向 (與 config.h / controlStep 的設定點同號):
+ *   roll+  = 右傾 -> 右側 M2/M3 減速、左側 M1/M4 加速
+ *   pitch+ = 機頭下壓 (前進) -> 前 M1/M2 減速、後 M3/M4 加速
+ *   yaw+   = 機頭左轉 (由上往下看逆時針) -> 加速 CW 槳 M1/M3、
+ *            減速 CCW 槳 M2/M4, 靠反作用力矩讓機頭逆時針轉。
  *
  * 8 槳 X8 同軸 (4 臂, 每臂上下兩顆反槳):
  *   上槳 M1~M4 位置/轉向同上; 下槳 M5~M8 依序對應同臂
@@ -31,10 +35,10 @@
 /* 每臂係數 [roll, pitch, yaw] (單一槳) */
 #if KK_FRAME == 0
 static const int8_t MIX_ARM[4][3] = {
-  {  1, -1, -1 },  /* M1 FL: roll+, pitch-, yaw-(CW)      */
-  { -1, -1,  1 },  /* M2 FR: roll-, pitch-, yaw+(CCW)     */
-  { -1,  1, -1 },  /* M3 RR: roll-, pitch+, yaw-(CW)      */
-  {  1,  1,  1 }   /* M4 RL: roll+, pitch+, yaw+(CCW)     */
+  {  1, -1,  1 },  /* M1 FL: roll+, pitch-, yaw+(CW)      */
+  { -1, -1, -1 },  /* M2 FR: roll-, pitch-, yaw-(CCW)     */
+  { -1,  1,  1 },  /* M3 RR: roll-, pitch+, yaw+(CW)      */
+  {  1,  1, -1 }   /* M4 RL: roll+, pitch+, yaw-(CCW)     */
 };
 #else
 static const int8_t MIX_ARM[4][3] = {
